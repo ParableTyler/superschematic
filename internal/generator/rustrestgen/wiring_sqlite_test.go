@@ -91,7 +91,7 @@ func TestWriteRustAPIGoldenWiringOnSQLite(t *testing.T) {
 		"src/wiring.rs": {
 			"pub db: Arc<Database>,",
 			"database_types::orm::sqlite::tables(deps.db.clone())",
-			"use crate::runtime::access::sqlite::GrantAuthenticator;",
+			"self.agents.authenticator(Some(Arc::clone(&inner)))?",
 			"use crate::runtime::orm::search_tables::sqlite::{",
 			"let queue = PartQueue::<SearchIndexing>::of(&Store::from(self.tables.clone()), definition)?;",
 			"index_search(connection, definition, &message, &search)",

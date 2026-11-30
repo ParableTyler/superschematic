@@ -117,7 +117,7 @@ func TestWriteRustAPIGoldenWiring(t *testing.T) {
 			".with_approval(agents.send_approval());",
 			"agents.set_notifier(notifier.clone());",
 			"agents.set_inbound(inbound.clone());",
-			"GrantAuthenticator::new(self.tables.clone())?",
+			"self.agents.authenticator(Some(Arc::clone(&inner)))?",
 			"pub async fn run_notice_work(",
 			"run_worker(self.inbound.run_queue(), handle, options, shutdown).await",
 			"index_search(&mut client, definition, &message, &search).await?;",
