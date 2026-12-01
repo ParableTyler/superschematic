@@ -1124,6 +1124,178 @@ identifiers joined by dots, and `pool` is one lowercase identifier. A
 function name that a type, a union or an enum of the module already
 declares fails the build.
 
+## `[rust]`
+
+Shapes of the generated Rust types and env loader. The defaults are the
+core's output. A project whose hand-written Rust code another compiler's
+output shaped sets these keys, so that code compiles and behaves the same.
+Every schema of a build reads the same file, so a crate and the crates it
+depends on agree. The keys are independent: each works without the others.
+
+### `rust.limit_constants`
+
+Default: `off`
+
+`on` gives each Rust struct an associated constant for each limit a field
+declares with `Validate<T, {...}>`: `<FIELD>_MIN_LENGTH`, `_MAX_LENGTH`,
+`_MIN`, `_MAX`, `_LIST_MIN` and `_LIST_MAX`, such as
+`Order::NOTES_MAX_LENGTH`. The value is the field's limit merged with its
+scalar's, the larger minimum and the smaller maximum, as
+[`go.limit_constants`](/superschematic/reference/naming/#golimit_constants) writes it. A length counts
+Unicode code points.
+
+| Limit | Type of the constant |
+| --- | --- |
+| `minLength`, `maxLength`, `listMin`, `listMax` | `usize` |
+| `min`, `max`, a whole number on a field of a signed integer type, such as `Generic.Int64` | the field's integer type, `i64` |
+| `min`, `max` otherwise | `f64` |
+
+```rust
+impl Order {
+    /// The most code points of `notes`.
+    pub const NOTES_MAX_LENGTH: usize = 2000;
+    /// The smallest value of `quantity`.
+    pub const QUANTITY_MIN: i64 = 1;
+}
+```
+
+A crate that imports a dependency's type aliases the dependency crate's
+struct, so the constants come with the alias.
+
+It also writes `src/argument_limits.rs` in the types crate of a schema
+whose operations declare limits on their arguments: one constant for each
+limit an argument declares, re-exported from the crate's root. The name is
+the operation's handler name in the router without `Handler`, then the
+argument and the kind, in upper snake case: the `ids` argument of
+`CatalogQueries.listItems`,
+`Validate<Identity.UUID[], { listMin: 1; listMax: 100 }>`, gives
+`CATALOG_LIST_ITEMS_IDS_LIST_MIN: usize = 1` and
+`CATALOG_LIST_ITEMS_IDS_LIST_MAX: usize = 100`. The value is the
+argument's own bound, the one the router checks. It is not merged with the
+scalar's.
+
+Two constants of one type with one name, such as the `listMax` of `a` and
+the `max` of `aList`, fail the build, as two argument constants with one
+name do. `off` writes none. Any other value fails the load.
+
+### `rust.validate_methods`
+
+Default: `off`
+
+`on` gives each Rust struct and union `validate()`, which checks a typed
+value and returns the rules it breaks by field path, and writes
+`src/validation.rs`, which declares what it returns:
+
+```rust
+pub type ValidationErrors = BTreeMap<String, Vec<ValidationError>>;
+```
+
+`ValidationError` is the schema runtime crate's, with a `validator`, such
+as `max`, and a `message`. The crate's root re-exports both names. The map
+is empty when every rule holds:
+
+```rust
+let order: Order = serde_json::from_str(body)?;
+let broken = order.validate();
+if broken.contains_key("notes") { /* ... */ }
+```
+
+`validate()` checks the rules a field declares with `Validate<T, {...}>`,
+also when `T` is a scalar: `min`, `max`, `minLength`, `maxLength`,
+`pattern`, `listMin` and `listMax`. It checks a limit at the field's bound
+merged with its scalar's, the bound `rust.limit_constants` writes, and
+compares with the constant when that key is on. On a list or a map field
+a value rule applies to each item or entry, and `listMin` and `listMax`
+count the list's items or the map's entries; on a list of lists they
+bound the outer list. It also calls `validate()` on each nested struct
+and union, a dependency's among them.
+
+A path is spelled as the validators of the JSON form spell it: `notes`,
+`lines[0]` for a list's item, `labels.color` for a map's entry, and
+`lines[0].sku` or `address.city` for a nested value's field.
+
+It does not check what a decode already settles or what the validators of
+the JSON form own: a required field's presence, a value's JSON type, an
+enum's members, a scalar's own rules of another kind (a UUID's form), and
+a decimal's digits or a vector's length. `validators::validate_<type>` and
+`validators::parse_<type>` in `src/validators.rs` check those, and stay as
+they are under either value.
+
+A schema type, enum, union or scalar named `ValidationError` or
+`ValidationErrors` fails the build under `on`: the crate's root exports
+those names. `off` writes neither `validate()` nor the module. Any other
+value fails the load.
+
+### `rust.env_fragment_macros`
+
+Default: `off`
+
+`on` writes, in the Rust env loader (`src/config.rs`), an accessor macro
+for each class the `@envVars` class takes fields from: one it `extends`,
+or composes with `implements Trait<X>` or `Trait<Partial<X>>`. A crate
+that several services share reads such a class's settings through a trait
+of its own, and each service implements the trait with one line.
+
+```ts
+export abstract class WorkerEnv {
+  WORKER_LABEL: Nullable<string>;
+  WORKER_CONCURRENCY: Nullable<Default<number, 4>>;
+}
+
+@envVars
+export abstract class BillingConfig extends WorkerEnv {
+  SERVICE_NAME: string;
+}
+```
+
+```rust
+macro_rules! impl_worker_env {
+    ($ty:ty : $trait:path) => {
+        impl $trait for $ty {
+            fn worker_label(&self) -> &str {
+                &self.worker_label
+            }
+            fn worker_concurrency(&self) -> i64 {
+                self.worker_concurrency
+            }
+        }
+    };
+}
+```
+
+The macro is named `impl_` and the class's name in snake case. It takes a
+type and a trait, `impl_worker_env!(BillingConfig: WorkerEnvSource)`,
+and implements the trait for the type with one method per field the class
+declares. A method has the field's name in lower case, takes `&self`, and
+returns `&str` for a `String` field and the value of an `i64`, an `f64`
+or a `bool` field. The type is the config or an alias of it, and the
+trait is any path the invoking crate can name: the macro names no crate.
+A method the trait lacks, or one it has and the class lacks, does not
+compile, so the trait cannot drift from the class.
+
+A field belongs to the class that declares it. When `WorkerEnv` itself
+extends `QueueEnv`, the config gets `impl_queue_env!` for `QueueEnv`'s
+fields and `impl_worker_env!` for `WorkerEnv`'s own, and its own fields
+get no macro. Two classes whose names are one in snake case fail the
+build.
+
+How a crate reaches the macro depends on where `config.rs` is:
+
+- In a generated Rust API crate, the macro is exported
+  (`#[macro_export]`) and the `config` module names it in public. A crate
+  that depends on the API crate writes
+  `shop_api::config::impl_worker_env!(EnvConfig: WorkerEnvSource);`. The
+  config is then another crate's type, so Rust lets that crate implement
+  only its own traits for it. To implement a trait of a third crate,
+  invoke the macro on a struct of your own that derefs to the config: the
+  methods read the fields through the deref.
+- A schema with no operations has no crate around its `src/config.rs`.
+  The crate that includes the file by `#[path]` invokes the macro by that
+  module's path, `generated::impl_worker_env!(...)`, and no other crate
+  can.
+
+`off` writes no macro. Any other value fails the load.
+
 ## `[go_api]`
 
 How the generated Go API routers answer a request they refuse, and the
