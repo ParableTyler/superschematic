@@ -3,6 +3,8 @@ package rustsdkgen
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,7 +28,8 @@ const poolService = "fixture-pool-api"
 // and pick, an operation of the table as a whole, takes no key,
 // account.pool.pick(input, None), at /api/account/pool/pick (D104); their
 // tools are named account.pool.markOut and account.pool.pick with the
-// methods pool.mark_out and pool.pick. The event recheck's types reach no
+// methods pool.mark_out and pool.pick, and their route constants
+// POOL_MARK_OUT_* and POOL_PICK_*. The event recheck's types reach no
 // endpoint, so no tool names them. Regenerate with:
 // go test ./internal/generator/rustsdkgen -run TestPoolSDKGolden -update
 func TestPoolSDKGolden(t *testing.T) {
@@ -83,10 +86,25 @@ func TestPoolSDKGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, each := range []string{"pub async fn pick(", `"/api/account/pool/pick"`} {
+	// A member's operation keeps its own name (poolPick) in its route
+	// constants, so two members' constants never meet in the module.
+	for _, each := range []string{
+		"pub async fn pick(", `"/api/account/pool/pick"`,
+		"/// The HTTP method of `AccountPoolOperations::pick`.\npub const POOL_PICK_HTTP_METHOD: &str = \"POST\";",
+		`pub const POOL_PICK_PATH_TEMPLATE: &str = "/api/account/pool/pick";`,
+		`pub const POOL_MARK_OUT_PATH_TEMPLATE: &str = "/api/account/{id}/pool/mark-out";`,
+		`pub const BUDGET_RESERVE_PATH_TEMPLATE: &str = "/api/account/{id}/budget/reserve";`,
+	} {
 		if !strings.Contains(string(source), each) {
 			t.Errorf("src/namespaces/account.rs lacks %q", each)
 		}
+	}
+	constants := map[string]bool{}
+	for _, constant := range regexp.MustCompile(`(?m)^pub const (\w+): &str = `).FindAllStringSubmatch(string(source), -1) {
+		if constants[constant[1]] {
+			t.Errorf("src/namespaces/account.rs declares %s twice", constant[1])
+		}
+		constants[constant[1]] = true
 	}
 	tools, err := GenerateTools(sdkOutput, apiOutput, nestedArraysClock)
 	if err != nil {
@@ -103,5 +121,19 @@ func TestPoolSDKGolden(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(names, "; "), "RecheckEvent") || len(names) != 12 {
 		t.Errorf("tools = %v, want one per operation, 12", names)
+	}
+	// The tool dispatch calls a member's tool on the member.
+	dispatch, err := buildToolDispatch(sdkOutput, apiOutput, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	for _, arm := range dispatch.Tools {
+		calls = append(calls, arm.Name+" "+arm.Receiver+"."+arm.MethodName)
+	}
+	for _, each := range []string{"account.pool.markOut sdk.account.pool.mark_out", "account.pool.pick sdk.account.pool.pick"} {
+		if !slices.Contains(calls, each) {
+			t.Errorf("the dispatch calls %v, want %s among them", calls, each)
+		}
 	}
 }

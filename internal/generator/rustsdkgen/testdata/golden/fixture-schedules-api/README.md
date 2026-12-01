@@ -25,7 +25,7 @@ let sdk = FixtureSchedulesApiSdk::new(ClientConfig {
     auth_token: None,
     auth_token_provider: None,
     refresh_auth_token: None,
-    auth_header: None,
+    ..ClientConfig::default()
 })?;
 ```
 ## Authentication
@@ -41,7 +41,7 @@ let sdk = FixtureSchedulesApiSdk::new(ClientConfig {
     auth_token: Some("jwt-token".to_string()),
     auth_token_provider: None,
     refresh_auth_token: None,
-    auth_header: None,
+    ..ClientConfig::default()
 })?;
 ```
 
@@ -60,7 +60,7 @@ let sdk = FixtureSchedulesApiSdk::new(ClientConfig {
     refresh_auth_token: Some(Arc::new(|| {
         Box::pin(async { Ok("fresh-jwt-token".to_string()) })
     })),
-    auth_header: None,
+    ..ClientConfig::default()
 })?;
 ```
 
@@ -148,6 +148,45 @@ All request failures return `SDKError`, including:
 - network/request failures
 - non-2xx API responses
 - serialization/validation failures
+
+## Rate Limits
+
+A call that gets a `429` is sent again, up to 3 times
+(`DEFAULT_RATE_LIMIT_RETRIES`), as the Go SDK sends it. Before each send the
+client waits for the response's `Retry-After`, a number of seconds or an HTTP
+date, and without one for 1 second, then 2, then 4. No wait is longer than 300
+seconds (`MAX_RATE_LIMIT_WAIT`). After the last send the `429` is the call's
+error, and `retry_after()` holds the seconds its `Retry-After` names.
+
+```rust
+// Up to five sends after a 429, in place of three.
+let sdk = FixtureSchedulesApiSdk::new(ClientConfig {
+    base_url: "https://api.example.com".to_string(),
+    max_rate_limit_retries: Some(5),
+    ..ClientConfig::default()
+})?;
+
+// An SDK over the same connections that returns the first 429.
+let no_retries = sdk.with_max_rate_limit_retries(0);
+```
+
+## Redirects and Response Data
+
+`FixtureSchedulesApiSdk::new_without_redirects(config)` builds an SDK that follows
+no redirect, so a `3xx` is the call's error.
+`sdk.with_json_response_observer(observer)` gives an SDK whose `observer` sees
+the data of each successful JSON response before it is decoded.
+`sdk.with_response_observer(observer)` gives one whose `observer` sees the
+status and the headers of every response before its body is read.
+
+## Route Constants
+
+Each namespace module holds two constants for each operation, named for it in
+upper snake case: `<OPERATION>_HTTP_METHOD` and `<OPERATION>_PATH_TEMPLATE`,
+the path as the schema declares it with a `{name}` placeholder for each path
+parameter. A caller that sends an operation's request itself, through
+`sdk.client().request_json(...)`, reads the route from them and writes each
+path value with `runtime::path_segment`.
 
 ## Generated Files
 

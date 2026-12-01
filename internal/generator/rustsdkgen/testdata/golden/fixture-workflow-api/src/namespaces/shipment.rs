@@ -31,6 +31,11 @@ impl ShipmentNamespace {
 pub struct ShipmentPaymentStatusOperations {
     client: HttpClient,
 }
+/// The HTTP method of `ShipmentPaymentStatusOperations::transition`.
+pub const PAYMENT_STATUS_TRANSITION_HTTP_METHOD: &str = "POST";
+/// The path of `ShipmentPaymentStatusOperations::transition` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const PAYMENT_STATUS_TRANSITION_PATH_TEMPLATE: &str = "/api/shipment/{id}/payment-status/transition";
 
 impl ShipmentPaymentStatusOperations {
     pub(crate) fn new(client: HttpClient) -> Self {
@@ -48,13 +53,13 @@ impl ShipmentPaymentStatusOperations {
         input: types::ShipmentPaymentStatusTransitionInput,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::ShipmentPaymentStatusTransitionResult, SDKError> {
-        let path = &format!("/api/shipment/{}/payment-status/transition", runtime::path_segment(&id));
+        let path = format!("/api/shipment/{}/payment-status/transition", runtime::path_segment(&id));
         let input_value = serde_json::to_value(&input)?;
         runtime::validate_input("ShipmentPaymentStatusTransitionInput", &input_value)?;
         let query_params: Vec<(String, String)> = Vec::new();
         let body = Some(input_value);
         self.client
-            .request_json("POST", path, &query_params, body, options)
+            .request_json("POST", &path, &query_params, body, options)
             .await
     }
 }
@@ -64,6 +69,11 @@ impl ShipmentPaymentStatusOperations {
 pub struct ShipmentStatusOperations {
     client: HttpClient,
 }
+/// The HTTP method of `ShipmentStatusOperations::transition`.
+pub const STATUS_TRANSITION_HTTP_METHOD: &str = "POST";
+/// The path of `ShipmentStatusOperations::transition` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const STATUS_TRANSITION_PATH_TEMPLATE: &str = "/api/shipment/{id}/status/transition";
 
 impl ShipmentStatusOperations {
     pub(crate) fn new(client: HttpClient) -> Self {
@@ -81,13 +91,13 @@ impl ShipmentStatusOperations {
         input: types::ShipmentStatusTransitionInput,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::ShipmentStatusTransitionResult, SDKError> {
-        let path = &format!("/api/shipment/{}/status/transition", runtime::path_segment(&id));
+        let path = format!("/api/shipment/{}/status/transition", runtime::path_segment(&id));
         let input_value = serde_json::to_value(&input)?;
         runtime::validate_input("ShipmentStatusTransitionInput", &input_value)?;
         let query_params: Vec<(String, String)> = Vec::new();
         let body = Some(input_value);
         self.client
-            .request_json("POST", path, &query_params, body, options)
+            .request_json("POST", &path, &query_params, body, options)
             .await
     }
 }

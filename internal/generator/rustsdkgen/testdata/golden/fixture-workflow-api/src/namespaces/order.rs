@@ -13,6 +13,11 @@ pub struct OrderNamespace {
     /// The operations of Order's status, a Workflow (D103).
     pub status: OrderStatusOperations,
 }
+/// The HTTP method of `OrderNamespace::get_order`.
+pub const GET_ORDER_HTTP_METHOD: &str = "GET";
+/// The path of `OrderNamespace::get_order` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const GET_ORDER_PATH_TEMPLATE: &str = "/api/orders/{id}";
 
 impl OrderNamespace {
     pub(crate) fn new(
@@ -34,10 +39,10 @@ impl OrderNamespace {
         id: types::IdentityUUID,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::Order, SDKError> {
-        let path = &format!("/api/orders/{}", runtime::path_segment(&id));
+        let path = format!("/api/orders/{}", runtime::path_segment(&id));
         let query_params: Vec<(String, String)> = Vec::new();
         self.client
-            .request_json("GET", path, &query_params, None, options)
+            .request_json("GET", &path, &query_params, None, options)
             .await
     }
 }
@@ -47,6 +52,11 @@ impl OrderNamespace {
 pub struct OrderStatusOperations {
     client: HttpClient,
 }
+/// The HTTP method of `OrderStatusOperations::transition`.
+pub const STATUS_TRANSITION_HTTP_METHOD: &str = "POST";
+/// The path of `OrderStatusOperations::transition` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const STATUS_TRANSITION_PATH_TEMPLATE: &str = "/api/order/{id}/status/transition";
 
 impl OrderStatusOperations {
     pub(crate) fn new(client: HttpClient) -> Self {
@@ -64,13 +74,13 @@ impl OrderStatusOperations {
         input: types::OrderStatusTransitionInput,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::OrderStatusTransitionResult, SDKError> {
-        let path = &format!("/api/order/{}/status/transition", runtime::path_segment(&id));
+        let path = format!("/api/order/{}/status/transition", runtime::path_segment(&id));
         let input_value = serde_json::to_value(&input)?;
         runtime::validate_input("OrderStatusTransitionInput", &input_value)?;
         let query_params: Vec<(String, String)> = Vec::new();
         let body = Some(input_value);
         self.client
-            .request_json("POST", path, &query_params, body, options)
+            .request_json("POST", &path, &query_params, body, options)
             .await
     }
 }

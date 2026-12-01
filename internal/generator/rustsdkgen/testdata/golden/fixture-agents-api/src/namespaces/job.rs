@@ -34,6 +34,46 @@ impl JobNamespace {
 pub struct JobLeaseOperations {
     client: HttpClient,
 }
+/// The HTTP method of `JobLeaseOperations::expire_holder`.
+pub const LEASE_EXPIRE_HOLDER_HTTP_METHOD: &str = "POST";
+/// The path of `JobLeaseOperations::expire_holder` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const LEASE_EXPIRE_HOLDER_PATH_TEMPLATE: &str = "/api/job/lease/expire-holder";
+/// The HTTP method of `JobLeaseOperations::acknowledge`.
+pub const LEASE_ACKNOWLEDGE_HTTP_METHOD: &str = "POST";
+/// The path of `JobLeaseOperations::acknowledge` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const LEASE_ACKNOWLEDGE_PATH_TEMPLATE: &str = "/api/job/{id}/lease/acknowledge";
+/// The HTTP method of `JobLeaseOperations::acquire`.
+pub const LEASE_ACQUIRE_HTTP_METHOD: &str = "POST";
+/// The path of `JobLeaseOperations::acquire` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const LEASE_ACQUIRE_PATH_TEMPLATE: &str = "/api/job/{id}/lease/acquire";
+/// The HTTP method of `JobLeaseOperations::direct`.
+pub const LEASE_DIRECT_HTTP_METHOD: &str = "POST";
+/// The path of `JobLeaseOperations::direct` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const LEASE_DIRECT_PATH_TEMPLATE: &str = "/api/job/{id}/lease/direct";
+/// The HTTP method of `JobLeaseOperations::expire`.
+pub const LEASE_EXPIRE_HTTP_METHOD: &str = "POST";
+/// The path of `JobLeaseOperations::expire` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const LEASE_EXPIRE_PATH_TEMPLATE: &str = "/api/job/{id}/lease/expire";
+/// The HTTP method of `JobLeaseOperations::heartbeat`.
+pub const LEASE_HEARTBEAT_HTTP_METHOD: &str = "POST";
+/// The path of `JobLeaseOperations::heartbeat` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const LEASE_HEARTBEAT_PATH_TEMPLATE: &str = "/api/job/{id}/lease/heartbeat";
+/// The HTTP method of `JobLeaseOperations::release`.
+pub const LEASE_RELEASE_HTTP_METHOD: &str = "POST";
+/// The path of `JobLeaseOperations::release` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const LEASE_RELEASE_PATH_TEMPLATE: &str = "/api/job/{id}/lease/release";
+/// The HTTP method of `JobLeaseOperations::reset_expiries`.
+pub const LEASE_RESET_EXPIRIES_HTTP_METHOD: &str = "POST";
+/// The path of `JobLeaseOperations::reset_expiries` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const LEASE_RESET_EXPIRIES_PATH_TEMPLATE: &str = "/api/job/{id}/lease/reset-expiries";
 
 impl JobLeaseOperations {
     pub(crate) fn new(client: HttpClient) -> Self {
@@ -71,13 +111,13 @@ impl JobLeaseOperations {
         input: types::JobLeaseAcknowledgeInput,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::GenericJSON, SDKError> {
-        let path = &format!("/api/job/{}/lease/acknowledge", runtime::path_segment(&id));
+        let path = format!("/api/job/{}/lease/acknowledge", runtime::path_segment(&id));
         let input_value = serde_json::to_value(&input)?;
         runtime::validate_input("JobLeaseAcknowledgeInput", &input_value)?;
         let query_params: Vec<(String, String)> = Vec::new();
         let body = Some(input_value);
         self.client
-            .request_json("POST", path, &query_params, body, options)
+            .request_json("POST", &path, &query_params, body, options)
             .await
     }
     /// Takes the lease for the caller and returns its fencing token. Refused while a lease is active, the caller's own included (heartbeat renews it), without acquirePermission when the config names one, and once the instance has had maxExpiries expiries. Over a lease that expired, it applies that expiry first.
@@ -92,13 +132,13 @@ impl JobLeaseOperations {
         input: types::JobLeaseAcquireInput,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::JobLeaseAcquireResult, SDKError> {
-        let path = &format!("/api/job/{}/lease/acquire", runtime::path_segment(&id));
+        let path = format!("/api/job/{}/lease/acquire", runtime::path_segment(&id));
         let input_value = serde_json::to_value(&input)?;
         runtime::validate_input("JobLeaseAcquireInput", &input_value)?;
         let query_params: Vec<(String, String)> = Vec::new();
         let body = Some(input_value);
         self.client
-            .request_json("POST", path, &query_params, body, options)
+            .request_json("POST", &path, &query_params, body, options)
             .await
     }
     /// Sends the holder of the active lease a directive, which its heartbeats deliver until it acknowledges it. With dedupeKey, a directive already sent under the lease with the key is not sent again. A principal needs directPermission, or overridePermission when that is absent, and is refused when the config names neither; another behavior of the type sends one with call(), as the principal it runs for, without either.
@@ -113,13 +153,13 @@ impl JobLeaseOperations {
         input: types::JobLeaseDirectInput,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::JobLeaseDirectResult, SDKError> {
-        let path = &format!("/api/job/{}/lease/direct", runtime::path_segment(&id));
+        let path = format!("/api/job/{}/lease/direct", runtime::path_segment(&id));
         let input_value = serde_json::to_value(&input)?;
         runtime::validate_input("JobLeaseDirectInput", &input_value)?;
         let query_params: Vec<(String, String)> = Vec::new();
         let body = Some(input_value);
         self.client
-            .request_json("POST", path, &query_params, body, options)
+            .request_json("POST", &path, &query_params, body, options)
             .await
     }
     /// Applies the expiry of a lease past its expiry time or its longest hold: the holder is cleared, the token advances, the expiry is counted unless the instance is in a terminal state of its Workflow, and onExpiry or escalate moves the status. Any principal who may write the instance may call it; on any other instance it changes nothing. With holder, a principal with overridePermission expires that holder's lease at once, active or not, unless notRenewedAfter spares it. The engine's runner calls it on every lapsed lease, every sweepMs.
@@ -134,13 +174,13 @@ impl JobLeaseOperations {
         input: types::JobLeaseExpireInput,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::JobLeaseExpireResult, SDKError> {
-        let path = &format!("/api/job/{}/lease/expire", runtime::path_segment(&id));
+        let path = format!("/api/job/{}/lease/expire", runtime::path_segment(&id));
         let input_value = serde_json::to_value(&input)?;
         runtime::validate_input("JobLeaseExpireInput", &input_value)?;
         let query_params: Vec<(String, String)> = Vec::new();
         let body = Some(input_value);
         self.client
-            .request_json("POST", path, &query_params, body, options)
+            .request_json("POST", &path, &query_params, body, options)
             .await
     }
     /// Renews the lease, never past its longest hold, acknowledges the directives acknowledge names, and returns the directives sent under it that are not acknowledged. Only the holder, presenting the current token as Lease's precondition, while the lease is active: an expired lease cannot be renewed.
@@ -155,13 +195,13 @@ impl JobLeaseOperations {
         input: types::JobLeaseHeartbeatInput,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::JobLeaseHeartbeatResult, SDKError> {
-        let path = &format!("/api/job/{}/lease/heartbeat", runtime::path_segment(&id));
+        let path = format!("/api/job/{}/lease/heartbeat", runtime::path_segment(&id));
         let input_value = serde_json::to_value(&input)?;
         runtime::validate_input("JobLeaseHeartbeatInput", &input_value)?;
         let query_params: Vec<(String, String)> = Vec::new();
         let body = Some(input_value);
         self.client
-            .request_json("POST", path, &query_params, body, options)
+            .request_json("POST", &path, &query_params, body, options)
             .await
     }
     /// Ends an active lease: the holder, presenting the current token as Lease's precondition, or a principal with overridePermission, who need not. The token advances, so the directives sent under the lease are not delivered again, and onExpiry moves the status when it is still one of its from states. With abandon, the holder gives the work up as failed: the release counts as an expiry, and escalate applies at the one that reaches maxExpiries.
@@ -176,13 +216,13 @@ impl JobLeaseOperations {
         input: types::JobLeaseReleaseInput,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::GenericJSON, SDKError> {
-        let path = &format!("/api/job/{}/lease/release", runtime::path_segment(&id));
+        let path = format!("/api/job/{}/lease/release", runtime::path_segment(&id));
         let input_value = serde_json::to_value(&input)?;
         runtime::validate_input("JobLeaseReleaseInput", &input_value)?;
         let query_params: Vec<(String, String)> = Vec::new();
         let body = Some(input_value);
         self.client
-            .request_json("POST", path, &query_params, body, options)
+            .request_json("POST", &path, &query_params, body, options)
             .await
     }
     /// Sets the instance's count of expiries back to 0, so a lease can be acquired again after maxExpiries. Needs overridePermission; refused when the config names none.
@@ -197,13 +237,13 @@ impl JobLeaseOperations {
         input: types::JobLeaseResetExpiriesInput,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::JobLeaseResetExpiriesResult, SDKError> {
-        let path = &format!("/api/job/{}/lease/reset-expiries", runtime::path_segment(&id));
+        let path = format!("/api/job/{}/lease/reset-expiries", runtime::path_segment(&id));
         let input_value = serde_json::to_value(&input)?;
         runtime::validate_input("JobLeaseResetExpiriesInput", &input_value)?;
         let query_params: Vec<(String, String)> = Vec::new();
         let body = Some(input_value);
         self.client
-            .request_json("POST", path, &query_params, body, options)
+            .request_json("POST", &path, &query_params, body, options)
             .await
     }
 }
@@ -213,6 +253,11 @@ impl JobLeaseOperations {
 pub struct JobRetriesOperations {
     client: HttpClient,
 }
+/// The HTTP method of `JobRetriesOperations::record_attempt`.
+pub const RETRIES_RECORD_ATTEMPT_HTTP_METHOD: &str = "POST";
+/// The path of `JobRetriesOperations::record_attempt` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const RETRIES_RECORD_ATTEMPT_PATH_TEMPLATE: &str = "/api/job/{id}/retries/record-attempt";
 
 impl JobRetriesOperations {
     pub(crate) fn new(client: HttpClient) -> Self {
@@ -230,13 +275,13 @@ impl JobRetriesOperations {
         input: types::JobRetriesRecordAttemptInput,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::JobRetriesRecordAttemptResult, SDKError> {
-        let path = &format!("/api/job/{}/retries/record-attempt", runtime::path_segment(&id));
+        let path = format!("/api/job/{}/retries/record-attempt", runtime::path_segment(&id));
         let input_value = serde_json::to_value(&input)?;
         runtime::validate_input("JobRetriesRecordAttemptInput", &input_value)?;
         let query_params: Vec<(String, String)> = Vec::new();
         let body = Some(input_value);
         self.client
-            .request_json("POST", path, &query_params, body, options)
+            .request_json("POST", &path, &query_params, body, options)
             .await
     }
 }
@@ -246,6 +291,11 @@ impl JobRetriesOperations {
 pub struct JobStatusOperations {
     client: HttpClient,
 }
+/// The HTTP method of `JobStatusOperations::transition`.
+pub const STATUS_TRANSITION_HTTP_METHOD: &str = "POST";
+/// The path of `JobStatusOperations::transition` as the schema declares
+/// it, with a `{name}` placeholder for each path parameter.
+pub const STATUS_TRANSITION_PATH_TEMPLATE: &str = "/api/job/{id}/status/transition";
 
 impl JobStatusOperations {
     pub(crate) fn new(client: HttpClient) -> Self {
@@ -263,13 +313,13 @@ impl JobStatusOperations {
         input: types::JobStatusTransitionInput,
         options: Option<&runtime::RequestOptions>,
     ) -> Result<types::JobStatusTransitionResult, SDKError> {
-        let path = &format!("/api/job/{}/status/transition", runtime::path_segment(&id));
+        let path = format!("/api/job/{}/status/transition", runtime::path_segment(&id));
         let input_value = serde_json::to_value(&input)?;
         runtime::validate_input("JobStatusTransitionInput", &input_value)?;
         let query_params: Vec<(String, String)> = Vec::new();
         let body = Some(input_value);
         self.client
-            .request_json("POST", path, &query_params, body, options)
+            .request_json("POST", &path, &query_params, body, options)
             .await
     }
 }
