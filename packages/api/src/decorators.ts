@@ -728,6 +728,7 @@ export type RowFeatureOperationName =
   | "beginUpload"
   | "completeUpload"
   | "download"
+  | "captionAttachment"
   | "fileAttachment"
   | "removeAttachment";
 
