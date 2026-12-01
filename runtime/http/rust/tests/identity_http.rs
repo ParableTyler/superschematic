@@ -1347,10 +1347,10 @@ async fn handlers() {
         }),
         Some(&UserAdministration::default()),
     );
-    // The API key and OAuth operations are routed only when turned on (D114, #695).
+    // The API key, role review, and OAuth operations are routed only when turned on (D114, #625, #695).
     let opt_in_ops = OPERATIONS
         .iter()
-        .filter(|op| op.api_keys || op.oauth)
+        .filter(|op| op.api_keys || op.role_review || op.oauth)
         .count();
     assert_eq!(every.len(), OPERATIONS.len() - opt_in_ops);
     assert!(
@@ -2687,10 +2687,13 @@ async fn api_key_routes_are_opt_in() {
         [&OWN_KEY_ROUTES[..], &USER_KEY_ROUTES[..]].concat()
     );
     let every = both.routes::<()>(Some(&sessions), Some(&administration));
-    let oauth_ops = OPERATIONS.iter().filter(|op| op.oauth).count();
+    let extra_ops = OPERATIONS
+        .iter()
+        .filter(|op| op.role_review || op.oauth)
+        .count();
     assert_eq!(
         every.len(),
-        OPERATIONS.len() - oauth_ops,
+        OPERATIONS.len() - extra_ops,
         "every set with its API keys"
     );
     // A set the API does not declare has no route, its keys' included.

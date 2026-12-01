@@ -725,6 +725,8 @@ type IdentityInfo struct {
 	// @userSessions declares approval, default roles or a first
 	// administrator; nil otherwise.
 	Registration *ir.UserSessionsConfig
+	// RoleReview is the API's reviewed role-edits policy (#625); nil otherwise.
+	RoleReview *ir.RoleReviewConfig
 	// OAuth is the schema's OAuth 2.1 authorization server configuration
 	// (#695), when the API's @userSessions declares oauth; nil otherwise.
 	OAuth *IdentityOAuthInfo
@@ -1123,7 +1125,7 @@ func Generate(schema *ir.Schema, api *apigen.APIOutput, opts Options) (*APIOutpu
 		output.IdentityEndpoints = append(output.IdentityEndpoints, info)
 	}
 
-	if output.Identity, err = identityOf(schema, opts, output.HasAuth, api.Registration); err != nil {
+	if output.Identity, err = identityOf(schema, opts, output.HasAuth, api.Registration, api.RoleReview); err != nil {
 		return nil, err
 	}
 	if len(output.IdentityEndpoints) > 0 && output.Identity == nil {
@@ -1219,7 +1221,7 @@ func endpointInfo(endpoint apigen.EndpointInfo, serviceStep bool) EndpointInfo {
 // identityOf is the crate's user model wiring (D50): nil unless the authDb
 // has a User table and an operation needs a caller, since otherwise no
 // route reads a session.
-func identityOf(schema *ir.Schema, opts Options, hasAuth bool, registration *ir.UserSessionsConfig) (*IdentityInfo, error) {
+func identityOf(schema *ir.Schema, opts Options, hasAuth bool, registration *ir.UserSessionsConfig, roleReview *ir.RoleReviewConfig) (*IdentityInfo, error) {
 	if opts.AuthDB == nil || !hasAuth {
 		return nil, nil
 	}
@@ -1242,6 +1244,7 @@ func identityOf(schema *ir.Schema, opts Options, hasAuth bool, registration *ir.
 		ScalarCrate:      names.ScalarRustCrate,
 		ScalarRegistry:   names.ScalarRustRegistryExpr(),
 		Registration:     registration,
+		RoleReview:       roleReview,
 	}
 	if cfg := apigen.IdentityOAuth(schema); cfg != nil {
 		o := cfg.OAuth

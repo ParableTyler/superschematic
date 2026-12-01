@@ -184,6 +184,10 @@ name = "identity_registration"
 required-features = ["identity-sqlite"]
 
 [[test]]
+name = "identity_role_review"
+required-features = ["identity-sqlite"]
+
+[[test]]
 name = "oauth_parity"
 required-features = ["identity"]
 

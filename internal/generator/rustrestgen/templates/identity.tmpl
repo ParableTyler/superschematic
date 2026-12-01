@@ -33,8 +33,10 @@ use std::sync::Arc;
 
 use {{ .RuntimeCrateIdent }}::identity::{
 {{- if or .Identity.Registration .Identity.OAuth }}
-    Client, Config, ConfigError,{{ if and .Identity.Registration .Identity.Registration.FirstUser }} FirstUser,{{ end }}{{ if .Identity.OAuth }} OAuthClientsOptions, OAuthOptions,{{ end }}{{ if .Identity.Registration }} Registration,{{ end }} Route, Scalars, Service, SqlStore, Store,
+    Client, Config, ConfigError,{{ if and .Identity.Registration .Identity.Registration.FirstUser }} FirstUser,{{ end }}{{ if .Identity.OAuth }} OAuthClientsOptions, OAuthOptions,{{ end }}{{ if .Identity.Registration }} Registration,{{ end }}{{ if .Identity.RoleReview }} RoleReview,{{ end }} Route, Scalars, Service, SqlStore, Store,
     StoreError,
+{{- else if .Identity.RoleReview }}
+    Client, Config, ConfigError, RoleReview, Route, Scalars, Service, SqlStore, Store, StoreError,
 {{- else }}
     Client, Config, ConfigError, Route, Scalars, Service, SqlStore, Store, StoreError,
 {{- end }}
@@ -96,32 +98,38 @@ pub fn store_on_file(
 /// `register` admits users as `registration` says (D81).
 {{- end }}
 pub fn service(store: Arc<dyn Store>, config: Config) -> Result<Service, ConfigError> {
-{{- if and .Identity.Registration .Identity.OAuth }}
+{{- if .Identity.OAuth }}
     let service = Service::new(store, config)?
+        .with_permission_prefix(PERMISSION_PREFIX)?
+        .with_routes(routes())
+{{- if .Identity.Registration }}
+        .with_registration(registration())?
+{{- end }}
+{{- if .Identity.RoleReview }}
+        .with_role_review(role_review())?
+{{- end }}
+        .with_oauth(oauth())?;
+{{- if .Identity.OAuthAdministration }}
+    Ok(service.with_oauth_administration())
+{{- else }}
+    Ok(service)
+{{- end }}
+{{- else if and .Identity.Registration .Identity.RoleReview }}
+    Service::new(store, config)?
         .with_permission_prefix(PERMISSION_PREFIX)?
         .with_routes(routes())
         .with_registration(registration())?
-        .with_oauth(oauth())?;
-{{- if .Identity.OAuthAdministration }}
-    Ok(service.with_oauth_administration())
-{{- else }}
-    Ok(service)
-{{- end }}
-{{- else if .Identity.OAuth }}
-    let service = Service::new(store, config)?
-        .with_permission_prefix(PERMISSION_PREFIX)?
-        .with_routes(routes())
-        .with_oauth(oauth())?;
-{{- if .Identity.OAuthAdministration }}
-    Ok(service.with_oauth_administration())
-{{- else }}
-    Ok(service)
-{{- end }}
+        .with_role_review(role_review())
 {{- else if .Identity.Registration }}
     Service::new(store, config)?
         .with_permission_prefix(PERMISSION_PREFIX)?
         .with_routes(routes())
         .with_registration(registration())
+{{- else if .Identity.RoleReview }}
+    Service::new(store, config)?
+        .with_permission_prefix(PERMISSION_PREFIX)?
+        .with_routes(routes())
+        .with_role_review(role_review())
 {{- else }}
     Ok(Service::new(store, config)?
         .with_permission_prefix(PERMISSION_PREFIX)?
@@ -167,6 +175,15 @@ pub fn registration() -> Registration {
 {{- else }}
         first_user: None,
 {{- end }}
+    }
+}
+{{- end }}
+{{- with .Identity.RoleReview }}
+
+/// Reviewed role-edits policy, as declared for this API (#625).
+pub fn role_review() -> RoleReview {
+    RoleReview {
+        permission: {{ rustString .Permission }}.to_owned(),
     }
 }
 {{- end }}
