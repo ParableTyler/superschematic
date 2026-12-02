@@ -7063,6 +7063,13 @@
         "id": {
           "type": "string"
         },
+        "reads": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "up": {
           "type": "string"
         }
