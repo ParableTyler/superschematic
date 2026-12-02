@@ -1216,6 +1216,13 @@ func (*Step) JSONFieldNames() []string {
 	return []string{"id", "title", "kind", "result"}
 }
 
+// VariantFields maps each variant field's JSON key to its discriminator
+// sibling's JSON key (D149), so bodyargs.DecodeRefusal can report "variant"
+// without decoding the payload against a substituted sibling enum value.
+func (*Step) VariantFields() map[string]string {
+	return map[string]string{"result": "kind"}
+}
+
 // dropsUndeclaredKeys reports that Step is not @allowUnknownFields:
 // the strict decoders refuse a key it does not declare, at any depth.
 func (*Step) dropsUndeclaredKeys() bool {
