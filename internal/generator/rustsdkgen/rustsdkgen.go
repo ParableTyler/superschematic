@@ -59,6 +59,10 @@ type SDKOutput struct {
 	// src/runtime.rs then carries Page and Pager, and src/lib.rs exports
 	// them.
 	HasPagedEndpoints bool
+	// HasSubscribableEndpoints reports whether any operation carries
+	// @subscribable (#696); src/subscribe.rs then provides SubscribeOptions
+	// and SubscriptionStream.
+	HasSubscribableEndpoints bool
 	// HasFileDownloads reports whether an operation answers a FileDownload
 	// (D81); src/runtime.rs then carries FileDownload and
 	// filename_from_content_disposition, src/client.rs carries request_file,
@@ -257,6 +261,11 @@ type EndpointInfo struct {
 	PageItemRustType    string
 	AllMethodName       string
 	QueryDerivesDefault bool
+
+	// Subscribable marks a @subscribable GET operation (#696), whose
+	// SubscribeMethodName (subscribe_<method>) returns SubscriptionStream.
+	Subscribable        bool
+	SubscribeMethodName string
 }
 
 // PathParam represents a path parameter.
@@ -536,6 +545,9 @@ func Generate(apiOutput *apigen.APIOutput, crateName, typesCrate string, clock c
 		}
 		if converted.Page != nil {
 			output.HasPagedEndpoints = true
+		}
+		if converted.Subscribable {
+			output.HasSubscribableEndpoints = true
 		}
 		if converted.FileDownload {
 			output.HasFileDownloads = true
@@ -981,6 +993,10 @@ func convertEndpoint(ep apigen.EndpointInfo, isScopedNS bool, scopeParamName str
 		converted.AllMethodName = converted.MethodName + "_all"
 		converted.QueryDerivesDefault = !hasRequiredQueryParams
 	}
+	if ep.Subscribable != nil {
+		converted.Subscribable = true
+		converted.SubscribeMethodName = "subscribe_" + converted.MethodName
+	}
 	return converted
 }
 
@@ -1214,6 +1230,11 @@ func WriteSDKWithTools(output *SDKOutput, apiOutput *apigen.APIOutput, outputDir
 	for _, file := range files {
 		if err := generateFile(file.templateName, file.outputPath, output); err != nil {
 			return fmt.Errorf("failed to generate %s: %w", file.label, err)
+		}
+	}
+	if output.HasSubscribableEndpoints {
+		if err := generateFile("subscribe.tmpl", filepath.Join(srcDir, "subscribe.rs"), output); err != nil {
+			return fmt.Errorf("failed to generate src/subscribe.rs: %w", err)
 		}
 	}
 
