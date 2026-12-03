@@ -1046,7 +1046,7 @@ them against tables of their own on SQLite and on Postgres. The testkit's
 writes (`UPDATE_TRANSCRIPTS=1` rewrites them), and holds each to a floor:
 `core-workflow` to 96 steps, 61 define and publish checks, 34 commands and
 one raw write, in the 14 scenarios a core with no test fixtures runs;
-`core-timers` to 139 steps, 54 checks and 85 commands, 12 of them deadlines
+`core-timers` to 138 steps, 53 checks and 85 commands, 12 of them deadlines
 and 29 changes a runner ran, in 13 scenarios, the one whose fire a
 StateRules guard vetoes among them; `core-reactions` to 618
 steps, 114 checks and 504 commands, 266 of them changes, in 27 scenarios;
@@ -1100,7 +1100,10 @@ Blueprint (D149), `core-blueprint` (the engine's `workqueue-blueprint.json`)
 to 151 steps, 101 checks and 50 commands, each create of a row whose
 template stamps children a change set that creates every child in the
 child's table (`Cx::create_row`), keyed by a UUID drawn from the command's
-request id, its blockers Dependencies' create parameters. Every transcript's `behaviors` lists the
+request id, its blockers Dependencies' create parameters; and, of
+Timers' write start (#813), the hand-written `core-timers-write` to 35
+steps, 6 checks, a raw write and 28 commands, in 3 scenarios, each
+command's row version held, the version a write start keeps. Every transcript's `behaviors` lists the
 behaviors the core runs, in its order (`superschematic_rules_behaviors::NAMES`). A hand-written file's transcript holds
 each command's row version after the step (`expect.version`), which an
 adapter compares with the version it reads back, so a repeat is held to
