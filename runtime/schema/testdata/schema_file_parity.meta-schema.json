@@ -8552,6 +8552,10 @@
           },
           "type": "array"
         },
+        "emailConfirmation": {
+          "default": "",
+          "type": "string"
+        },
         "firstUser": {
           "$ref": "#/$defs/IdentityFirstUser"
         },
