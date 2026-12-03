@@ -74,6 +74,8 @@ func subscribable{{ .HandlerName }}Route(cfg Config) *subscribableRoute {
 {{- if and $.AuthWired .RequiresAuth }}
 		cfg.AuthMiddleware,
 {{- authSnippet "routesProtectedMiddleware" $ }}
+{{- else if and $.HasOptionalAuthMiddleware .RequiresAuth }}
+		optionalAuthMiddleware(cfg.AuthMiddleware),
 {{- end }}
 {{- if .RequiredPerms }}
 {{- if .IdentityOperation }}
@@ -88,6 +90,8 @@ func subscribable{{ .HandlerName }}Route(cfg Config) *subscribableRoute {
 {{- if and $.AuthWired .RequiresAuth }}
 			cfg.AuthMiddleware,
 {{- authSnippet "routesProtectedMiddleware" $ }}
+{{- else if and $.HasOptionalAuthMiddleware .RequiresAuth }}
+			optionalAuthMiddleware(cfg.AuthMiddleware),
 {{- end }}
 {{- if .RequiredPerms }}
 {{- if .IdentityOperation }}
@@ -105,6 +109,8 @@ func subscribable{{ .HandlerName }}Route(cfg Config) *subscribableRoute {
 {{- if and $.AuthWired .RequiresAuth }}
 		cfg.AuthMiddleware,
 {{- authSnippet "routesProtectedMiddleware" $ }}
+{{- else if and $.HasOptionalAuthMiddleware .RequiresAuth }}
+		optionalAuthMiddleware(cfg.AuthMiddleware),
 {{- end }}
 {{- if .RequiredPerms }}
 {{- if .IdentityOperation }}
