@@ -1061,6 +1061,159 @@ reads and writes each column into the type's shape, the env loader
 assigns it, and the Go server's `@tableOperation` handlers copy it
 between the API's types and the rows. Any other value fails the load.
 
+### `go.validate_json_scalars`
+
+Default: `on`
+
+Whether a generated Go type's `Validate()` hands the values of a field of
+a JSON-like scalar to the scalar's validators. A JSON-like scalar is one
+whose name's last segment is `JSON`, or whose type mapping in some
+language is a JSON object or a dictionary (`object`, `json`, `jsonb`,
+`dict`, `interface{}`, `Record<...>`). Of those, the Go types hand values only to
+a JSON-object scalar's validators: a scalar whose `json_schema` mapping is
+`object`, with no pattern or length, such as `Generic.StringMap`,
+`Geo.Location` or a scalar library's schema-document scalar. Its Go value
+is the scalar package's own type, which has `Validate` and
+`ValidateRequired`. `Generic.JSON` and the other JSON-like scalars have
+none, under either value.
+
+`on` checks each value of a JSON-object scalar with superscalar, alone, in
+a list, a list of lists or a map: `Validate()` calls the scalar's
+`ValidateRequired` or `Validate` on the Go value, and `UnmarshalJSON`
+checks the value's JSON, which shows what `encoding/json` drops (an
+unknown, missing or repeated key).
+
+`off` checks none of those values, at decode or in `Validate()`, so a
+value the scalar's validator refuses, such as a schema document with no
+types or a `Geo.Location` out of range, decodes and passes. A project
+whose code stores and reads such values, and relies on `Validate()`
+passing, sets it:
+
+```toml
+[go]
+validate_json_scalars = "off"
+```
+
+What `Validate()` still checks of such a field:
+
+- A required field that holds no value is `required`: a nil list, a nil
+  map, or a single value whose Go value is nil (a nil
+  `GenericStringMap`). A single value held as a Go struct, such as a
+  `GeoLocation`, is always present, since its zero value is a value.
+- The field's own `Validate<T, {...}>` list bounds, `listMin` and
+  `listMax`, and an inner list of a list of lists that is null.
+- A null element of a list is refused at decode, as for every list.
+
+The rules copied from the scalar are dropped with its validators. The key
+changes the Go types alone: the Go API router and the Go SDK check an
+operation's own scalar arguments as they did, and the other targets'
+validators are not changed. Any other value fails the load.
+
+### `go.decode_state_fields`
+
+Default: `on`
+
+Whether a generated Go struct carries unexported fields in which its
+`UnmarshalJSON` records what its `Validate()` reports and its Go values
+cannot show. `on` writes, on a type that needs them:
+
+- `jsonObjects`, for a field of a JSON-object scalar: what superscalar
+  refused in the field's JSON, which `encoding/json` dropped, and a
+  required value held as a Go struct (`Geo.Location`) that the JSON left
+  absent or null.
+- `durations`, for a field of a duration scalar (`Temporal.Duration`): a
+  text the scalar's rules refuse but Go's duration parser reads, such as
+  `"+1s"`.
+- `requiredStrings`, for a required builtin `string`: one the JSON left
+  absent or null, which `encoding/json` leaves as `""` like an explicit
+  empty string.
+
+`off` gives each struct exported fields only, so code that walks a struct's
+fields through `reflect` and calls `Interface()` on each does not panic,
+and a decoded value compares equal, with `reflect.DeepEqual`, to the same
+value built in Go:
+
+```toml
+[go]
+decode_state_fields = "off"
+```
+
+`Validate()` then checks the Go values alone, as it checks a value built
+in Go, and gives up what the records showed:
+
+- A JSON-object scalar value whose JSON had a key superscalar refuses
+  passes when its Go value does, and a required `Geo.Location` left absent
+  or null reads as `{"lat":0,"lon":0}`, a value.
+- A duration text the scalar's rules refuse passes when the value Go's
+  parser reads from it does. `UnmarshalJSON` still reads each text as
+  every validator reads it, so a value is the core's.
+- A required `string` left absent or null is `""`, which passes as an
+  explicit `""` does. Its own `Validate<>` rules, such as `minLength`,
+  still apply to `""`.
+
+Encoding, decoding and every field's type are the same under either
+value. Any other value fails the load.
+
+### `go.json_list_null_elements`
+
+Default: `refuse`
+
+What a generated Go type's `UnmarshalJSON` does with a null element of a
+list of `Generic.JSON` (`[]GenericJSON` or `[][]GenericJSON`), or of any
+scalar whose `json_schema` mapping is `any`.
+
+`refuse` is the core's rule: a list element is never null, so the decode
+fails and names the element (`items[1]: null element`).
+
+`keep` decodes a null element as the JSON null token,
+`GenericJSON("null")`, which `Validate()` passes and the list writes back
+as `null`:
+
+```toml
+[go]
+json_list_null_elements = "keep"
+```
+
+A list of any other element type, a JSON-object scalar's included, refuses
+a null element under either value, since its Go value has no null apart
+from its zero value. A null inner list of a list of lists is not an
+element: it decodes to a nil list, which `Validate()` reports. A map's
+values are not checked under either value. Any other value fails the
+load.
+
+### `go.optional_json_null`
+
+Default: `value`
+
+What a generated Go type reads JSON `null` as in an optional single
+`Generic.JSON` field, a `*GenericJSON`.
+
+`value` reads it as a pointer to `GenericJSON("null")`, apart from an
+absent key, which is `nil`
+([Null in an optional Generic.JSON](/superschematic/reference/json-scalars/#null-in-an-optional-genericjson)),
+and the type writes it back as `null`.
+
+`absent` reads it as `nil`, as `encoding/json` reads a null into a
+pointer. The field's `omitempty` leaves `nil` out on write, so a document
+with `"body": null` is written back without the key, as
+[`rust.optional_json_null`](#rustoptional_json_null) `= "absent"` does for
+the Rust types:
+
+```toml
+[go]
+optional_json_null = "absent"
+```
+
+The field's type is the same under either value, and so is every other
+shape of `Generic.JSON`: a required value, a list, a map. Under `absent`
+a field with `@writeNull` reads null as `nil` and writes `nil` as `null`.
+An input type's field is an `InputField`, which keeps null apart from absent
+(`IsNull()`) under either value; its `To<Type>` conversion gives the
+output type's field `nil` for null under `absent`. The key changes the
+types module alone: the Go API router's body arguments and the Go SDK
+keep the two apart, as the reference page says. Any other value fails the
+load.
+
 ### `go.env_number_scalars`
 
 Default: `parse`
@@ -1071,7 +1224,8 @@ the types package's `Parse<Scalar>`, which the scalar library's parser
 backs. `strconv` trims the text and reads it with Go's `strconv`: an
 integer scalar with `ParseInt`, a float scalar with `ParseFloat`, which
 also refuses a value that is not finite. `Validate` then checks the
-scalar's rules, under either value. A text the loader cannot read fails
+scalar's rules, and the field's `Validate<T, { min, max }>` its range,
+under either value. A text the loader cannot read fails
 the load with `environment variable <NAME>: not a valid integer`, `not a
 valid number` or `not a finite number`. Use `strconv` with a scalar
 library whose types package has no `Parse` function for a number scalar.
@@ -1206,6 +1360,119 @@ is not a member names the type `enums.OrderStatus`, where it names
 
 `off` declares the enums in `enums.go` of the types package and writes no
 `enums` package. Any other value fails the load.
+
+### `go.enum_json`
+
+Default: `strict`
+
+What a Go enum's JSON decoding takes. `strict` gives each enum an
+`UnmarshalJSON` that refuses a string that is not one of its members, and
+`""`, as the Rust, TypeScript and Python readers refuse it.
+
+`lenient` writes no `UnmarshalJSON`, so `encoding/json` decodes the enum
+as the string type it is: any JSON string is its value, `null` leaves it
+as it was, and any other JSON value is the `*json.UnmarshalTypeError`
+`encoding/json` gives a string type, naming the enum and the field. Code
+that reads a retired or newer member, such as `"full_sync_only"`, decodes
+it and maps it itself:
+
+```go
+var task types.Task
+_ = json.Unmarshal([]byte(`{"stage":"full_sync_only"}`), &task)
+// task.Stage == "full_sync_only"; task.Stage.IsValid() == false
+```
+
+The strict decoders, `FromJSON` and `FromYAML`, decode through
+`encoding/json`, so they take the string too; they still refuse an
+undeclared key. `Validate()` of a type that holds the enum still reports
+a value that is not a member as `enum`, and an empty required one as
+`required`. A generated Go route decodes a body, then validates it, so it
+still refuses such a value, from `Validate` rather than from the decoder:
+"validation failed" with `enum` at the value's path, also for a
+`@strictJSON` input whose refusals
+[`go_api.strict_input_refusals`](#go_apistrict_input_refusals) otherwise
+gives as the decoder's.
+`String()`, `IsValid()`, `Values()`, `Validate()`, `ValidateRequired()`
+and the methods of [`go.enum_text_methods`](#goenum_text_methods) do not
+change, and [`go.enums_package`](#goenums_package) writes its enums the
+same way. A query or path argument is not JSON and does not change: the
+route checks it against the enum's members. The Postgres ORM scans an
+enum column without a decoder under either value; a JSON column, and
+every row the SQLite ORM reads, decode through `encoding/json` and follow
+the key.
+
+What `lenient` gives up: a Go reader no longer refuses a value no other
+language's reader takes, so a value Go decodes is not known to be a
+member until it is validated. Any other value fails the load.
+
+### `go.required_enum_omitzero`
+
+Default: `on`
+
+Whether a required enum field's `json` tag has `omitzero`. A required
+enum that was never set holds the Go zero value `""`, which no reader
+takes for a member. `on` leaves its key out instead of writing `""`, so Go
+decodes what it encodes: an object nested in another one with its enums
+unset, such as a related row read by id alone, survives the trip, and the
+absent key decodes as the field's `@default` when it has one.
+
+`off` tags a required enum with neither `omitzero` nor `omitempty`, so
+`""` is written as `"stage":""`, and a tool that reads the tags, such as a
+JSON schema reflector that takes `omitzero` for an optional field, sees
+the field as required. So that Go still decodes what it encodes, the
+enum's `UnmarshalJSON` then reads `""` as the unset value (under
+`go.enum_json = "strict"`; `lenient` takes any string). It still refuses
+any other string that is not a member, and `Validate()` reports `""` in a
+required field as `required`, so a generated Go route answers a `""` with
+`required` where `on` answers `enum`.
+
+What `off` gives up: an unset required enum is written as `""`, which the
+Rust, TypeScript and Python readers refuse, so a payload Go writes with
+one fails to decode there. `""` is a value, not an absent key, so it does
+not decode as the field's `@default`. The SQLite ORM writes a row
+through its JSON, so its create binds `''` for an unset required enum
+without a `@default`, as the Postgres ORM does, where `on` leaves the
+column out; one with a `@default` binds the default under either value.
+The optional enum, a list of enums and every other field keep their
+tags. Any other value fails the load.
+
+### `go.tagged_union_decode`
+
+Default: `structural`
+
+How a generated discriminated union's `<Union>Wrapper` picks its member
+in `UnmarshalJSON`: a union whose members all mark the same field
+`@internalMetadata`, with a default that names the member.
+
+`structural` takes the member the discriminator names when the payload
+reads under that member's types, each scalar field checked by its
+scalar's validator, as the TypeScript, Rust and Python unions pick it. A
+payload whose member holds a value its scalar's rules refuse, such as a
+relative URL in a `Network.Url` field, a number past 2^53 in a
+`Generic.Int64` field or a code an `Identity.Slug`'s pattern refuses,
+reads as no member.
+
+`tag` takes the member the discriminator names and decodes it with
+`json.Unmarshal` into the member's type, as the member decodes on its
+own: a scalar field is held to its Go type alone. The member's decode
+error is the error, and a payload whose discriminator is absent, not a
+string or names no member is refused as before, with `decode <Union>
+union: no member reads the payload, whose <discriminator> is <value>`. A
+type that holds the union, its strict decoder (`FromMapStrict`) among
+them, decodes it the same way. `Validate` on the wrapper, and on a type
+that holds the union, checks the member it holds, so it refuses such a
+value with the member's errors at its fields' paths. A project whose Go
+code another compiler's output shaped, and which decodes such values
+through a union, sets it.
+
+```toml
+[go]
+tagged_union_decode = "tag"
+```
+
+A union with no discriminator, and the structural predicate where it
+reads a discriminated union another union's member holds, pick by the
+predicate under either value. Any other value fails the load.
 
 ### `[go.projection_capture]`
 
@@ -1823,6 +2090,79 @@ the file still type-checks. Any other value of the key fails the load.
 
 The schema runtime's TypeScript package (`runtime/schema/typescript`)
 reads YAML with `js-yaml` under either value.
+
+### `typescript.tagged_union_decode`
+
+Default: `structural`
+
+How a generated discriminated union's `parse<Union>FromJSON`,
+`validate<Union>` and `apply<Union>Defaults` pick its member: a union
+whose members all mark the same field `@internalMetadata`, with a default
+that names the member.
+
+`structural` takes the member the discriminator names when the payload
+reads under that member's types, each scalar field checked by its
+scalar's validator, as the Go, Rust and Python unions pick it. A payload
+whose member holds a value its scalar's rules refuse, such as a relative
+URL in a `Network.Url` field, a number past 2^53 in a `Generic.Int64`
+field or a code an `Identity.Slug`'s pattern refuses, reads as no member.
+
+`tag` takes the member the discriminator names, by `<Union>Tags` in
+`validators/unions.ts`, and reads it with the member's
+`parse<Member>FromJSON`, as the member reads on its own. A payload whose
+discriminator is absent, not a string or names no member reads as no
+member, as before. `validate<Union>`, and a type's `validate<Type>` and
+`parse<Type>Json` that run it on a union field, validate the same member
+by its own validator, so they refuse such a value with the member's
+errors at its fields' paths. A project whose TypeScript code another
+compiler's output shaped, and which reads such values through a union,
+sets it.
+
+```toml
+[typescript]
+tagged_union_decode = "tag"
+```
+
+A union with no discriminator, and the structural predicate where it
+reads a discriminated union another union's member holds, pick by the
+predicate under either value. Any other value fails the load.
+
+### `typescript.unknown_union_member`
+
+Default: `throw`
+
+What a generated `parse<Union>FromJSON` does with a value no member of
+the union reads: an object no member reads (a discriminated union's
+unknown discriminator among them), or a value that is not an object.
+`null` and `undefined` are returned as they are under either value.
+
+`throw` throws `ParseError` with the reason `does not match the declared
+type`, as the Go and Rust decoders refuse the value. `validate<Union>`
+leaves such a value to the parser: it validates.
+
+`pass_through` returns the value as it is, typed as the union, so a
+client reads a payload that holds a member a newer server added. A type's
+`parse<Type>FromJSON` keeps such a value as it is in a union field, a list
+and a map. `validate<Union>` refuses it with one error at `$`, the value
+itself:
+
+```json
+{ "$": [{ "validator": "union", "message": "matches no member of Feed" }] }
+```
+
+A type's `validate<Type>` nests that under the field's path (`feed.$`,
+`feeds[1].$`), so `parse<Union>Json` and a type's `parse<Type>Json`, and a
+`@strictJSON` type's `parse<Type>FromJSON`, which runs it, refuse the
+value with `validation failed`.
+
+```toml
+[typescript]
+unknown_union_member = "pass_through"
+```
+
+With [`typescript.tagged_union_decode`](#typescripttagged_union_decode)
+`= "tag"`, a payload whose discriminator names no member passes through
+too. Any other value fails the load.
 
 ## `[tasks.sections.<name>]`
 

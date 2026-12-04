@@ -213,6 +213,15 @@ checks the member a union field holds, so a member without its required
 fields fails, and so does an absent required union or a nil union element
 of a list or map.
 
+The naming file's
+[`go.tagged_union_decode`](/superschematic/reference/naming/#gotagged_union_decode)
+`= "tag"` changes this for a discriminated union: its wrapper decodes the
+member the discriminator names with `json.Unmarshal` into the member's
+type, as the member decodes on its own, so a scalar field is held to its
+Go type alone (any string for a `Network.Url`, any integer its Go type
+holds for a `Generic.Int64`). `Validate` checks the member it holds and reports its
+errors.
+
 Encoding keeps an empty list apart from an absent one. An optional list is
 left out when it is nil and written when it is `[]`, so a decoded payload
 re-encodes with the same keys. A required list encodes nil as `[]`.
@@ -274,8 +283,10 @@ an optional field that must keep a stated `0`, `""` or `false`
 (`optional_zero`), how an env loader reads a number scalar, the ORM's
 relation filter names and default selection, an enum's `Title()` and
 `Action()` from its members' comments (`enum_text_methods`), a package
-of the schema's enums that has no cgo (`enums_package`), and a DB
-schema's projection capture functions (`[go.projection_capture]`). Every
+of the schema's enums that has no cgo (`enums_package`), an enum decoder
+that takes any string and leaves membership to `Validate` (`enum_json`),
+an unset required enum written as `""` (`required_enum_omitzero`), and a
+DB schema's projection capture functions (`[go.projection_capture]`). Every
 key defaults to the output this page describes.
 
 ## Use the generated ORM
@@ -410,6 +421,16 @@ it, or a string) and then follows the element rules above at `name[i]`:
 single value that is absent reaches the implementation as its type's zero
 value. Query validation names its rules as the body does: `minLength`,
 `maxLength`, `pattern`, `min`, `max`, `listMin` and `listMax`.
+
+A single number in the path or the query string, a path parameter, a
+query parameter or an argument of a `GET` operation, that is `NaN`, an
+infinity or past the range of a `float64` (`1e400`) is a 400 before the
+implementation runs, with the field error `finite`, "must be a finite
+number", at its name. An enum or a string-backed scalar in the path or a
+query parameter is checked by its type's `Validate`, as an argument of a
+`GET` operation is: a string the enum lacks is a 400 with `enum`,
+"invalid enum value", at its name, not a value the implementation looks
+up.
 
 `openapi.json` describes a body argument, and a query parameter, as it
 describes a field of an input type: the scalar's own constraints and the

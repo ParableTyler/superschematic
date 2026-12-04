@@ -33,12 +33,16 @@ orm_default_selection = "own"
 orm_find_total = "with_total"
 enum_text_methods = "on"
 enums_package = "on"
+enum_json = "lenient"
+required_enum_omitzero = "off"
 `), "test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := defaultGoConfig()
 	want.EnumsPackage = GoOn
+	want.EnumJSON = GoEnumJSONLenient
+	want.RequiredEnumOmitZero = GoOff
 	want.LimitConstants = GoOn
 	want.OptionalZero = GoOptionalKeep
 	want.EnvNumberScalars = GoEnvStrconv
@@ -118,6 +122,80 @@ func TestTheORMFindTotalKey(t *testing.T) {
 	}
 }
 
+// TestTheEnumJSONKey: go.enum_json is "strict", the core's enum decoder,
+// unless the file sets "lenient", and a file that writes the default out
+// reads as one that leaves the key out.
+func TestTheEnumJSONKey(t *testing.T) {
+	for file, want := range map[string]string{
+		"npm_scope = \"@x\"\n":                      GoEnumJSONStrict,
+		"[go]\nrequired_enum_omitzero = \"off\"\n":  GoEnumJSONStrict,
+		"[go]\nenum_json = \"strict\"\n":            GoEnumJSONStrict,
+		"[go]\nenum_json = \"lenient\"\n":           GoEnumJSONLenient,
+		"[go]\nenum_json = \"lenient\"\n\n[rust]\n": GoEnumJSONLenient,
+	} {
+		n, err := Parse([]byte(file), "test")
+		if err != nil {
+			t.Fatalf("%q: %v", file, err)
+		}
+		if n.Go.EnumJSON != want {
+			t.Errorf("%q: enum_json = %q, want %q", file, n.Go.EnumJSON, want)
+		}
+		if got := n.Go.DecodesEnumsLeniently(); got != (want == GoEnumJSONLenient) {
+			t.Errorf("%q: DecodesEnumsLeniently() = %t, want %t", file, got, want == GoEnumJSONLenient)
+		}
+	}
+	n, err := Parse([]byte("[go]\nenum_json = \"strict\"\n"), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Go != defaultGoConfig() {
+		t.Errorf("[go] with enum_json written at its default = %+v, want %+v", n.Go, defaultGoConfig())
+	}
+	if got := (Naming{}).OrDefault().Go.EnumJSON; got != GoEnumJSONStrict {
+		t.Errorf("a zero Naming filled by OrDefault has enum_json %q, want %q", got, GoEnumJSONStrict)
+	}
+	if (GoConfig{}).DecodesEnumsLeniently() {
+		t.Error("an unfilled [go] table decodes enums leniently")
+	}
+}
+
+// TestTheRequiredEnumOmitZeroKey: go.required_enum_omitzero is "on", the
+// core's omitzero on a required enum, unless the file sets "off", and a
+// file that writes the default out reads as one that leaves the key out. An
+// unfilled table omits too, as its default does.
+func TestTheRequiredEnumOmitZeroKey(t *testing.T) {
+	for file, want := range map[string]string{
+		"npm_scope = \"@x\"\n":                     GoOn,
+		"[go]\nenum_json = \"lenient\"\n":          GoOn,
+		"[go]\nrequired_enum_omitzero = \"on\"\n":  GoOn,
+		"[go]\nrequired_enum_omitzero = \"off\"\n": GoOff,
+	} {
+		n, err := Parse([]byte(file), "test")
+		if err != nil {
+			t.Fatalf("%q: %v", file, err)
+		}
+		if n.Go.RequiredEnumOmitZero != want {
+			t.Errorf("%q: required_enum_omitzero = %q, want %q", file, n.Go.RequiredEnumOmitZero, want)
+		}
+		if got := n.Go.OmitsUnsetRequiredEnums(); got != (want == GoOn) {
+			t.Errorf("%q: OmitsUnsetRequiredEnums() = %t, want %t", file, got, want == GoOn)
+		}
+	}
+	n, err := Parse([]byte("[go]\nrequired_enum_omitzero = \"on\"\n"), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Go != defaultGoConfig() {
+		t.Errorf("[go] with required_enum_omitzero written at its default = %+v, want %+v", n.Go, defaultGoConfig())
+	}
+	if got := (Naming{}).OrDefault().Go.RequiredEnumOmitZero; got != GoOn {
+		t.Errorf("a zero Naming filled by OrDefault has required_enum_omitzero %q, want %q", got, GoOn)
+	}
+	if !(GoConfig{}).OmitsUnsetRequiredEnums() {
+		t.Error("an unfilled [go] table does not omit an unset required enum")
+	}
+}
+
 // TestTheDefaultFileListsEveryGoKey: the repository's own
 // superschematic.toml, the commented default file, sets each key of [go]
 // to its default, so the table it parses to is the core's output.
@@ -148,6 +226,11 @@ func TestTheDefaultFileListsEveryGoKey(t *testing.T) {
 	if !strings.Contains("\n"+table, "\norm_find_total = \"unless_skipped\"\n") {
 		t.Errorf("%s does not write go.orm_find_total at its default, \"unless_skipped\"", FileName)
 	}
+	for _, line := range []string{"enum_json = \"strict\"", "required_enum_omitzero = \"on\""} {
+		if !strings.Contains("\n"+table, "\n"+line+"\n") {
+			t.Errorf("%s does not write %s, the key's default", FileName, line)
+		}
+	}
 	n, err := Parse(data, FileName)
 	if err != nil {
 		t.Fatal(err)
@@ -170,8 +253,16 @@ func TestParseRefusesAValueTheGoTableDoesNotTake(t *testing.T) {
 		{"[go]\norm_find_total = \"always\"\n", `go.orm_find_total is "always": use "unless_skipped" or "with_total"`},
 		{"[go]\norm_find_total = \"With_Total\"\n", `go.orm_find_total is "With_Total": use "unless_skipped" or "with_total"`},
 		{"[go]\norm_find_total = \"on\"\n", `go.orm_find_total is "on": use "unless_skipped" or "with_total"`},
+		{"[go]\nenum_json = \"loose\"\n", `go.enum_json is "loose": use "strict" or "lenient"`},
+		{"[go]\nenum_json = \"Lenient\"\n", `go.enum_json is "Lenient": use "strict" or "lenient"`},
+		{"[go]\nenum_json = \"off\"\n", `go.enum_json is "off": use "strict" or "lenient"`},
+		{"[go]\nrequired_enum_omitzero = \"omitempty\"\n", `go.required_enum_omitzero is "omitempty": use "on" or "off"`},
+		{"[go]\nrequired_enum_omitzero = \"Off\"\n", `go.required_enum_omitzero is "Off": use "on" or "off"`},
+		{"[go]\nrequired_enum_omitzero = false\n", "required_enum_omitzero"},
 		{"[go]\norm_relation_filter_suffix = \"where\"\n", `go.orm_relation_filter_suffix is "where": use ASCII letters and digits`},
 		{"[go]\norm_relation_filter_suffix = \"_Where\"\n", `go.orm_relation_filter_suffix is "_Where"`},
+		{"[go]\ntagged_union_decode = \"discriminator\"\n", `go.tagged_union_decode is "discriminator": use "structural" or "tag"`},
+		{"[go]\ntagged_union_decode = \"Tag\"\n", `go.tagged_union_decode is "Tag": use "structural" or "tag"`},
 	} {
 		_, err := Parse([]byte(tc.file), "superschematic.toml")
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -249,5 +340,49 @@ func TestParseRefusesAProjectionCaptureTableItCannotUse(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%q: err = %v, want it to hold %q", tc.file, err, tc.want)
 		}
+	}
+}
+
+// TestTheGoTaggedUnionDecodeKey: go.tagged_union_decode is "structural",
+// the core's wrapper decode, unless the file sets "tag"; a file that writes
+// the default out reads as one that leaves the key out; and the key is apart
+// from typescript.tagged_union_decode.
+func TestTheGoTaggedUnionDecodeKey(t *testing.T) {
+	for file, want := range map[string]string{
+		"npm_scope = \"@x\"\n":                          GoTaggedUnionStructural,
+		"[go]\nenums_package = \"on\"\n":                GoTaggedUnionStructural,
+		"[go]\ntagged_union_decode = \"structural\"\n":  GoTaggedUnionStructural,
+		"[go]\ntagged_union_decode = \"tag\"\n":         GoTaggedUnionTag,
+		"[typescript]\ntagged_union_decode = \"tag\"\n": GoTaggedUnionStructural,
+	} {
+		n, err := Parse([]byte(file), "test")
+		if err != nil {
+			t.Fatalf("%q: %v", file, err)
+		}
+		if n.Go.TaggedUnionDecode != want {
+			t.Errorf("%q: tagged_union_decode = %q, want %q", file, n.Go.TaggedUnionDecode, want)
+		}
+		if got := n.Go.DecodesTaggedUnionsByTag(); got != (want == GoTaggedUnionTag) {
+			t.Errorf("%q: DecodesTaggedUnionsByTag() = %t, want %t", file, got, want == GoTaggedUnionTag)
+		}
+	}
+	n, err := Parse([]byte("[go]\ntagged_union_decode = \"structural\"\n"), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Go != defaultGoConfig() {
+		t.Errorf("[go] with tagged_union_decode written at its default = %+v, want %+v", n.Go, defaultGoConfig())
+	}
+	if (Naming{}).OrDefault().Go.DecodesTaggedUnionsByTag() {
+		t.Error("a zero Naming filled by OrDefault decodes discriminated unions by their tag")
+	}
+	n, err = Parse([]byte("[go]\ntagged_union_decode = \"tag\"\n"), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := defaultGoConfig()
+	want.TaggedUnionDecode = GoTaggedUnionTag
+	if n.Go != want || n.TypeScript.DecodesTaggedUnionsByTag() {
+		t.Errorf("[go] = %+v, typescript.tagged_union_decode = %q; want go.tagged_union_decode alone \"tag\"", n.Go, n.TypeScript.TaggedUnionDecode)
 	}
 }

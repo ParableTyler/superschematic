@@ -196,16 +196,41 @@ projection_timestamptz = "utc"
 # set, and a read with no Limit reads the first 100 rows; "with_total"
 # counts only when WithTotal is set, and a read with no Limit and no
 # WithTotal returns ErrDefaultLimitExceeded and no rows when more than
-# DefaultFindLimit (100) match.
+# DefaultFindLimit (100) match. enum_json is what a Go enum's JSON decoding
+# takes: "strict" refuses a string that is not a member, and ""; "lenient"
+# decodes any JSON string as the enum's value, and Validate still refuses
+# one that is not a member. required_enum_omitzero "on" leaves an unset
+# required enum out of the JSON; "off" writes it as "", which the enum's
+# decoder then reads as unset.
+# tagged_union_decode is how a discriminated
+# union's UnmarshalJSON picks its member: "structural" takes the member the
+# discriminator names when the payload reads under it, its scalars checked
+# by their validators; "tag" decodes the member the discriminator names as
+# the member decodes on its own, and Validate reports the member's errors.
 [go]
 limit_constants = "off"
 optional_zero = "omit"
+# validate_json_scalars = "off" leaves the values of a JSON-like scalar
+# (Generic.StringMap, Geo.Location, any json_schema "object" scalar) to
+# Validate's presence check, without the scalar's validators;
+# decode_state_fields = "off" gives each struct exported fields only, and
+# Validate checks the Go values alone; json_list_null_elements = "keep"
+# decodes a null element of a Generic.JSON list as the JSON null;
+# optional_json_null = "absent" reads null in an optional single
+# Generic.JSON as nil, which the writer leaves out.
+validate_json_scalars = "on"
+decode_state_fields = "on"
+json_list_null_elements = "refuse"
+optional_json_null = "value"
 env_number_scalars = "parse"
 orm_relation_filter_suffix = ""
 orm_default_selection = "all"
 orm_find_total = "unless_skipped"
 enum_text_methods = "off"
 enums_package = "off"
+enum_json = "strict"
+required_enum_omitzero = "on"
+tagged_union_decode = "structural"
 
 # The Go types of a DB schema can write two functions that return the
 # SELECT behind each @projection view that reads only one setting, and the
@@ -277,6 +302,10 @@ undeclared_input_keys = "refuse"
 # core's; empty names the core's. yaml_package is the npm package the
 # parse<Type>Yaml functions read YAML with: "js-yaml", or "yaml", which
 # writes validators/yaml.ts, a reader over yaml that gives js-yaml's values.
+# tagged_union_decode is how a discriminated union's parse<Union>FromJSON
+# and validate<Union> pick its member, as [go] reads it. unknown_union_member
+# is what parse<Union>FromJSON does with a value no member reads: "throw",
+# or "pass_through", which returns it as it is for validate<Union> to refuse.
 [typescript]
 limit_constants = "off"
 union_validator_modules = "off"
@@ -284,3 +313,5 @@ enum_text_constants = "off"
 sdk_operation_permissions = "off"
 hono_version = ""
 yaml_package = "js-yaml"
+tagged_union_decode = "structural"
+unknown_union_member = "throw"

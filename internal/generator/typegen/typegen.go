@@ -131,7 +131,9 @@ type FieldInfo struct {
 	// OmitsUnsetEnum gives a required enum field omitzero (D202): a value
 	// that was never set, the Go zero value "", is left out of the JSON, as
 	// no reader takes "" for a member. It decodes back as "", and Validate
-	// reports the field as required.
+	// reports the field as required. go.required_enum_omitzero = "off"
+	// leaves it false: the tag has no option, "" is written as "", and the
+	// enum's UnmarshalJSON reads "" as the unset value.
 	OmitsUnsetEnum bool
 
 	// WriteNull writes the optional field's no-value as null (@writeNull):
@@ -151,6 +153,25 @@ type FieldInfo struct {
 	// decodes its value as the member its sibling names, and Validate
 	// reports "variant" when the value is not that member.
 	Variant *GoVariant
+
+	// UncheckedJSONScalar is set on a field of a JSON-like scalar under
+	// go.validate_json_scalars = "off" (applyGoKeys): no validator of the
+	// scalar checks its values, at decode or in Validate.
+	UncheckedJSONScalar bool
+
+	// NoDecodeState is go.decode_state_fields = "off" (applyGoKeys): the
+	// field's type records nothing at decode for Validate.
+	NoDecodeState bool
+
+	// KeepsNullJSONElements is set on a list of a scalar that holds any JSON
+	// value under go.json_list_null_elements = "keep" (applyGoKeys):
+	// UnmarshalJSON decodes a null element as the JSON null token.
+	KeepsNullJSONElements bool
+
+	// ReadsJSONNullAsAbsent is set on an optional single Generic.JSON
+	// pointer under go.optional_json_null = "absent" (applyGoKeys):
+	// UnmarshalJSON leaves it nil for JSON null.
+	ReadsJSONNullAsAbsent bool
 }
 
 // GoVariant is a variant field as UnmarshalJSON and Validate read it
@@ -190,6 +211,11 @@ type TypeInfo struct {
 	// DefaultLiteral. Templates use this flag to decide whether to emit a
 	// New<Type>() constructor and a defaults-aware UnmarshalJSON.
 	HasDefaults bool
+
+	// NoDecodeState is go.decode_state_fields = "off" (applyGoKeys): the
+	// struct has exported fields only, and UnmarshalJSON records nothing
+	// for Validate.
+	NoDecodeState bool
 }
 
 // HasVariantFields reports whether any field on t has a variant union type
@@ -583,8 +609,10 @@ func Generate(schema *ir.Schema, opts Options) (*ModuleOutput, error) {
 	importAliases := importAliasReplacements(output.Imports)
 	unionNames := knownUnionNames(output.Unions, output.ImportedUnions)
 	shapes := codegen.GoOptionalShapes{KeepZero: opts.Naming.Go.KeepsOptionalZero()}
-	output.Types = convertTypes(objectTypes, output.Scalars, false, enumLookup, importAliases, unionNames, shapes)
-	output.Types = append(output.Types, convertTypes(inputTypes, output.Scalars, true, enumLookup, importAliases, unionNames, shapes)...)
+	omitUnsetEnums := opts.Naming.Go.OmitsUnsetRequiredEnums()
+	output.Types = convertTypes(objectTypes, output.Scalars, false, enumLookup, importAliases, unionNames, shapes, omitUnsetEnums)
+	output.Types = append(output.Types, convertTypes(inputTypes, output.Scalars, true, enumLookup, importAliases, unionNames, shapes, omitUnsetEnums)...)
+	applyGoKeys(output.Types, opts.Naming.Go)
 	if output.Behaviors, err = behaviortypes.Build(schema, opts.Registry); err != nil {
 		return nil, err
 	}
@@ -977,11 +1005,11 @@ func knownUnionNames(local []UnionInfo, imported []ImportedUnionInfo) map[string
 	return names
 }
 
-func convertTypes(codegenTypes []codegen.TypeInfo, scalars []ScalarInfo, isInput bool, enumLookup codegen.EnumLookup, importAliases map[string]string, unionNames map[string]bool, shapes codegen.GoOptionalShapes) []TypeInfo {
+func convertTypes(codegenTypes []codegen.TypeInfo, scalars []ScalarInfo, isInput bool, enumLookup codegen.EnumLookup, importAliases map[string]string, unionNames map[string]bool, shapes codegen.GoOptionalShapes, omitUnsetEnums bool) []TypeInfo {
 	scalarMap := buildScalarMap(scalars)
 	types := make([]TypeInfo, len(codegenTypes))
 	for i, ct := range codegenTypes {
-		fields := convertFields(ct.Fields, scalarMap, isInput, ct.EnvVars, enumLookup, importAliases, unionNames, shapes)
+		fields := convertFields(ct.Fields, scalarMap, isInput, ct.EnvVars, enumLookup, importAliases, unionNames, shapes, omitUnsetEnums)
 		hasDefaults := false
 		for _, f := range fields {
 			if f.HasDefault && f.DefaultLiteral != "" {
@@ -1054,7 +1082,7 @@ func buildEnumLookup(localEnums []EnumInfo, importedEnums []ImportedEnumInfo) co
 }
 
 // convertFields converts codegen.FieldInfo to typegen.FieldInfo.
-func convertFields(codegenFields []codegen.FieldInfo, scalarMap map[string]*ScalarInfo, isInput, envVars bool, enumLookup codegen.EnumLookup, importAliases map[string]string, unionNames map[string]bool, shapes codegen.GoOptionalShapes) []FieldInfo {
+func convertFields(codegenFields []codegen.FieldInfo, scalarMap map[string]*ScalarInfo, isInput, envVars bool, enumLookup codegen.EnumLookup, importAliases map[string]string, unionNames map[string]bool, shapes codegen.GoOptionalShapes, omitUnsetEnums bool) []FieldInfo {
 	fields := make([]FieldInfo, len(codegenFields))
 	for i, cf := range codegenFields {
 		isUnion := cf.IsUnion || unionNames[cf.Type]
@@ -1158,7 +1186,7 @@ func convertFields(codegenFields []codegen.FieldInfo, scalarMap map[string]*Scal
 			field.KeepsZeroValue = !isInput && !cf.Required && field.HasDefault && defaultHidesZero(goType, field.DefaultLiteral)
 		}
 
-		field.OmitsUnsetEnum = cf.Required && !cf.RequiredNull && !cf.IsArray && !cf.IsMap && !usesWrapper &&
+		field.OmitsUnsetEnum = omitUnsetEnums && cf.Required && !cf.RequiredNull && !cf.IsArray && !cf.IsMap && !usesWrapper &&
 			!strings.HasPrefix(goType, "*") && enumLookup != nil && enumLookup(cf.Type)
 
 		fields[i] = field
