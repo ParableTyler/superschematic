@@ -366,6 +366,26 @@ starting with a digit. Any other value fails the load. Unset, the types
 carry no tag line; unlike most keys, an empty value has no default to fall
 back to.
 
+### `model_input_schema_budget`
+
+Default: unset (no model-facing schema)
+
+The size, in characters of compact JSON, a visible MCP tool's definition
+may reach in the schema a model is shown for it. Set, every SDK's
+`tools/schema.json` (the Rust SDK's only with its tool dispatch) gives
+each visible tool a `modelInputSchema` beside `parameters`: shapes used
+twice or more written once under `$defs`, descriptions that only restate
+a name left out, no vendor keys, and, past the budget, the largest named
+shapes cut to a stub that `modelInputSchemaFull` spells out
+([The model-facing schema](/superschematic/reference/mcp-tools/#the-model-facing-schema)).
+
+```toml
+model_input_schema_budget = 7000
+```
+
+The value is a whole number of characters. A negative value fails the
+load; unset or `0` writes neither key.
+
 ### `type_comments`
 
 Default: `attached`
@@ -1531,6 +1551,38 @@ The name may not be a method that the types already write on a struct
 name that is not an exported Go identifier fails the load. A name that a
 field's Go name, or an input type's `To<Output>` conversion, already
 holds fails the build. Empty writes no method.
+
+### `go.scalar_errors`
+
+Default: `"rule"`
+
+The error `Validate` reports for a value that breaks its scalar's own
+length, pattern or range. `"rule"` is the core's (D14): the error names
+the rule, as every other validator names it, and the scalar library's
+verdict stands only for a value those rules accept:
+
+```go
+// "zoom.us/j/123" in an optional Network.DomainName field
+errs["sourceDomain"] // [{Validator: "pattern", Message: "invalid format"}]
+```
+
+`"core"` reports the scalar library's own errors, with its text, whenever
+its `Validate` refuses the value:
+
+```toml
+[go]
+scalar_errors = "core"
+```
+
+```go
+errs["sourceDomain"] // [{Validator: "pattern", Message: "pattern: input does not match pattern: zoom.us/j/123"}]
+```
+
+A value the library accepts and a rule refuses still gets the rule's
+error, and a missing required value is `required` under either value.
+Only the scalar's `validate<Scalar>Value` function in `types.go`
+changes; the other languages keep naming the rule. Any other value fails
+the load.
 
 ### `[go.projection_capture]`
 
