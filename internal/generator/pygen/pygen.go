@@ -82,6 +82,21 @@ type ModuleOutput struct {
 	// readUnions are the unions UnionReads picks the members of.
 	readUnions map[string]bool
 
+	// tagUnions are the discriminated unions whose model fields pydantic
+	// reads by the discriminator, with no read_union_field before it
+	// (python.tagged_union_decode = "tag"); empty under "structural".
+	tagUnions map[string]bool
+
+	// DecodesTaggedUnionsByTag is python.tagged_union_decode = "tag":
+	// unions.py's read_union_value then takes a discriminated union's
+	// member by its discriminator and validates it under the caller's
+	// settings.
+	DecodesTaggedUnionsByTag bool
+
+	// omitsVersionField is python.version_field = "off": the model of a
+	// @versioned or @optimistic table holds no row version, version_.
+	omitsVersionField bool
+
 	// variants are the types' variant fields (D149), by type and field
 	// name.
 	variants map[string]map[string]*PyVariant
@@ -263,9 +278,39 @@ func sortedDependencyNames(dependencies map[string]*ir.Schema) []string {
 }
 
 // ReadsUnion reports whether field holds a union unions.py picks the
-// member of, which its model reads with read_union_field.
+// member of, which its model reads with read_union_field. A discriminated
+// union under python.tagged_union_decode = "tag" is not one: pydantic
+// reads it by its alias's discriminator.
 func (o *ModuleOutput) ReadsUnion(field codegen.FieldInfo) bool {
-	return field.IsUnion && o.readUnions[field.Type]
+	return field.IsUnion && o.readUnions[field.Type] && !o.tagUnions[field.Type]
+}
+
+// DropsVersionKey reports whether t's model drops a payload's _version
+// before it validates: the model of a @versioned or @optimistic table
+// under python.version_field = "off", which holds no row version, when
+// @strictJSON makes its extra='forbid' refuse the key the store writes
+// into every row. A table that declares a _version field holds it.
+func (o *ModuleOutput) DropsVersionKey(t codegen.TypeInfo) bool {
+	if !o.omitsVersionField || t.Role != ir.RoleDBTable || (!t.Versioned && !t.Optimistic) || !t.StrictJSON {
+		return false
+	}
+	for _, f := range t.Fields {
+		if f.Name == "_version" {
+			return false
+		}
+	}
+	return true
+}
+
+// HasVersionKeyDrops reports whether a model drops _version
+// (DropsVersionKey), which types.py then imports model_validator for.
+func (o *ModuleOutput) HasVersionKeyDrops() bool {
+	for _, t := range o.Types {
+		if o.DropsVersionKey(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // HasUnionFieldReads reports whether a model reads a union field with
@@ -438,7 +483,10 @@ func Generate(schema *ir.Schema, opts Options) (*ModuleOutput, error) {
 	}
 
 	objectTypes := codegen.ExtractTypes(schema, output.Scalars, extraction, localObjectRoles...)
-	objectTypes = codegen.AddVersionFields(objectTypes, extraction)
+	output.omitsVersionField = !opts.Naming.Python.WritesVersionField()
+	if !output.omitsVersionField {
+		objectTypes = codegen.AddVersionFields(objectTypes, extraction)
+	}
 	inputTypes := codegen.ExtractTypes(schema, output.Scalars, extraction, ir.RoleAPIInput)
 	output.Types = append(objectTypes, inputTypes...)
 	output.HasVersionedTypes = codegen.HasHistoryTypes(objectTypes)
@@ -460,8 +508,13 @@ func Generate(schema *ir.Schema, opts Options) (*ModuleOutput, error) {
 		}
 		output.UnionReads = buildUnionReads(model, output.Scalars)
 		output.readUnions = map[string]bool{}
+		output.tagUnions = map[string]bool{}
+		output.DecodesTaggedUnionsByTag = opts.Naming.Python.DecodesTaggedUnionsByTag()
 		for _, union := range model.Unions {
 			output.readUnions[union.Name] = true
+			if output.DecodesTaggedUnionsByTag && union.IsDiscriminated() {
+				output.tagUnions[union.Name] = true
+			}
 		}
 	}
 	applyUnionDiscriminatorLiterals(output)
@@ -473,7 +526,7 @@ func Generate(schema *ir.Schema, opts Options) (*ModuleOutput, error) {
 		return nil, err
 	}
 
-	if output.VersionGraphs, err = versionGraphs(schema); err != nil {
+	if output.VersionGraphs, err = versionGraphs(schema, !output.omitsVersionField); err != nil {
 		return nil, err
 	}
 	if output.Behaviors, err = behaviortypes.Build(schema, opts.Registry); err != nil {

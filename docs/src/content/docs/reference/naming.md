@@ -1474,6 +1474,64 @@ A union with no discriminator, and the structural predicate where it
 reads a discriminated union another union's member holds, pick by the
 predicate under either value. Any other value fails the load.
 
+### `go.required_keys_method`
+
+Default: `""`
+
+An exported Go identifier names a method that each Go struct of the
+types package gets: every object type (a table, a view, an embedded
+struct) and every input type. The method returns the JSON keys that the
+schema requires on the type and gives no `@default`, in field order:
+
+```toml
+[go]
+required_keys_method = "RequiredKeys"
+```
+
+```go
+// RequiredKeys lists the JSON keys the schema requires on Tenant
+// and gives no @default, in field order (go.required_keys_method), for
+// code that checks a payload for an absent or null required key.
+func (*Tenant) RequiredKeys() []string {
+	return []string{"createdAt", "name", "slug", "email", "metadata", "users", "_version"}
+}
+```
+
+A field that is optional or `Nullable<T>` is not in the list, and
+neither is a field with a `@default`, an `@internalMetadata` one among
+them. A required `RequiredNull` field is in it. The row's `_version` of an
+`@versioned` or `@optimistic` table is in it, last, as the struct holds
+it. A field the type takes from a base class is in it, in the struct's
+order. A type with no such key returns an empty slice. Code that
+decodes a payload into a type, and must refuse a payload that leaves a
+required key out or sets it to `null`, asks the value for the list
+through an interface:
+
+```go
+type requiredKeys interface{ RequiredKeys() []string }
+
+if typed, ok := any(value).(requiredKeys); ok {
+	for _, key := range typed.RequiredKeys() {
+		// refuse the payload when key is absent or null
+	}
+}
+```
+
+The list covers what the schema requires. It does not say which keys a
+struct writes: a required enum field's tag carries `omitzero`, so a value
+whose enum is unset writes no key for it. A check that reads the JSON
+tags beside the list sees that. Unions, enums, `HistoryRecord` and the
+structs in `behaviors.go` get no method. A type that the module aliases
+from a dependency has its dependency's method.
+
+The name may not be a method that the types already write on a struct
+(`MarshalJSON`, `UnmarshalJSON`, `Validate`, `JSONFieldNames`,
+`VariantFields`, `MaskSecrets`, `ToMap`, `FromMap`, `FromMapStrict`,
+`FromJSON`, `FromJSONNonStrict`, `FromYAML`, `FromYAMLNonStrict`), and a
+name that is not an exported Go identifier fails the load. A name that a
+field's Go name, or an input type's `To<Output>` conversion, already
+holds fails the build. Empty writes no method.
+
 ### `[go.projection_capture]`
 
 Default: unset
@@ -1755,6 +1813,43 @@ tagged_union_decode = "tag"
 
 A union with no discriminator picks its member by the structural predicate
 under either value. Any other value fails the load.
+
+### `rust.version_field`
+
+Default: `on`
+
+Whether the Rust struct of an `@versioned` or `@optimistic` table carries
+the row's version: `pub version: i64` under the JSON key `_version`,
+which reads as `0` when the key is absent and is always written, as the
+Go and TypeScript types hold it.
+
+`off` leaves the field out of the struct, so the struct writes no
+`_version` and reads one as any key it does not declare: it ignores it,
+and refuses it when the table is `@denyUnknownFields` or `@strictJSON`.
+The rest of the types crate follows the struct:
+
+- its serde and its streaming reader have no `_version`;
+- the validators in `src/validators.rs` neither check `_version` nor
+  list it among the type's keys, so a `parse_<type>` that refuses
+  undeclared keys refuses it;
+- a version graph's facade reads no column into the field.
+
+The repositories' row types, `<Type>Row` in `src/orm.rs`, keep `version`:
+a fenced write (`WriteOptions::expected_version`) reads it, and a
+`<Type>Filter` filters on it. `HistoryRecord<T>` keeps its own `version`,
+and its `value` reads a `_version` as the struct does. The Rust API
+server and the Rust SDK read and write the types crate's structs, so
+under `off` they write no `_version` either. The key does not change the
+Go, TypeScript or Python types. A project whose stored documents, or
+answers built from them, another compiler's Rust types wrote without the
+key sets it.
+
+```toml
+[rust]
+version_field = "off"
+```
+
+Any other value fails the load.
 ## `[go_api]`
 
 How the generated Go API routers answer a request they refuse, and the
@@ -2195,6 +2290,86 @@ unknown_union_member = "pass_through"
 With [`typescript.tagged_union_decode`](#typescripttagged_union_decode)
 `= "tag"`, a payload whose discriminator names no member passes through
 too. Any other value fails the load.
+
+## `[python]`
+
+Shapes of the generated Python types package. The defaults are the core's
+output. A project whose hand-written Python code another compiler's output
+shaped sets these keys, so that code runs the same.
+
+### `python.tagged_union_decode`
+
+Default: `structural`
+
+How a model's field that holds a discriminated union picks its member: a
+union whose members all mark the same field `@internalMetadata`, with a
+default that names the member. The union's alias in `unions.py` is
+`Annotated[Union[...], Field(discriminator=...)]` under either value, and
+each member's discriminator field is a `Literal` of its value.
+
+`structural` gives each such field a `mode="before"` validator that calls
+`read_union_field`: it takes the member the discriminator names when the
+payload reads under that member's types, each scalar field checked by its
+scalar's validator, as the Go, TypeScript and Rust unions pick it, and
+builds the member with `from_dict_non_strict`. A payload whose member holds
+a value its scalar's rules refuse, such as a NaN or an infinity in a
+number field, reads as no member, and the caller's `extra` and `context`
+do not reach the member.
+
+`tag` gives such a field no validator: pydantic takes the member the
+discriminator names and validates it under the caller's settings, so
+`Outer.model_validate(data, strict=False, extra="forbid")` refuses a key
+the member does not declare, and a NaN in the member's integer field is
+the member's own `finite_number` error. A discriminator that is absent or
+names no member is refused as `union_tag_not_found` or
+`union_tag_invalid`. A field that holds the union in a list, in a map, or
+as an optional field reads the same way, and so does one that holds a
+discriminated union another package declares. `unions.read_union_value`,
+which the Python SDK reads a union with, takes the member a discriminated
+union's discriminator names and validates it with `model_validate`, under
+the `strict`, `extra` and `context` its caller passes (non-strict by
+default); a pydantic `ValidationError`, a `ValueError`, carries the
+member's errors. A project whose Python code another compiler's output
+shaped, and which validates such values with its own settings, sets it.
+
+```toml
+[python]
+tagged_union_decode = "tag"
+```
+
+A union with no discriminator, and the structural predicate where it reads
+a discriminated union another union's member holds, pick by the predicate
+under either value. Any other value fails the load.
+
+### `python.version_field`
+
+Default: `on`
+
+Whether the model of a `@versioned` or `@optimistic` table holds the row
+version: `version_: int`, by the wire name `_version`, `0` when a payload
+leaves it out, as the Go, TypeScript and Rust types hold it.
+
+`off` leaves the field out of the model, so `model_fields`, `to_dict`,
+`to_json` and `validate_all` know no `_version`. A payload's `_version` is
+then a key the model does not declare: the model's `extra='ignore'` drops
+it, so a row the store wrote, a `HistoryRecord[<Table>]`'s value among
+them, still reads, and writes back without it. The model of a
+`@strictJSON` table, whose `extra='forbid'` refuses an undeclared key,
+drops `_version` before it validates and refuses any other. The typed
+facade of a version graph (`versiongraph_<name>.py`) maps no field to the
+version column, so the values it reads hold no version; its writes take
+the ref's version as before. A table that declares a `_version` field of
+its own keeps it. `HistoryRecord.version`, the version a history record
+captured, stays under either value. A project whose Python code another
+compiler's output shaped, and which lists every field a model holds, sets
+it.
+
+```toml
+[python]
+version_field = "off"
+```
+
+Any other value fails the load.
 
 ## `[tasks.sections.<name>]`
 

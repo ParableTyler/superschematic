@@ -57,8 +57,10 @@ type VersionGraphColumnInfo struct {
 	Write bool
 }
 
-// versionGraphs builds the facade of every graph schema declares.
-func versionGraphs(schema *ir.Schema) ([]VersionGraphInfo, error) {
+// versionGraphs builds the facade of every graph schema declares. Without
+// versionField (python.version_field = "off") the models hold no row
+// version, so no field takes the version column.
+func versionGraphs(schema *ir.Schema, versionField bool) ([]VersionGraphInfo, error) {
 	described, err := graphdesc.Graphs(schema)
 	if err != nil {
 		return nil, err
@@ -79,7 +81,7 @@ func versionGraphs(schema *ir.Schema) ([]VersionGraphInfo, error) {
 		}
 		members := map[string]string{}
 		for i, member := range g.Members {
-			kind, err := versionGraphKind(schema, member, g.Descriptor.Kinds[i])
+			kind, err := versionGraphKind(schema, member, g.Descriptor.Kinds[i], versionField)
 			if err != nil {
 				return nil, fmt.Errorf("pygen: version graph %s: %w", g.Name, err)
 			}
@@ -95,8 +97,9 @@ func versionGraphs(schema *ir.Schema) ([]VersionGraphInfo, error) {
 }
 
 // versionGraphKind lists a member's columns in field order, and the version
-// column, which the loader adds to the table rather than to the type.
-func versionGraphKind(schema *ir.Schema, member graphdesc.Member, described graphdesc.Kind) (VersionGraphKindInfo, error) {
+// column, which the loader adds to the table rather than to the type, when
+// versionField says the model holds it.
+func versionGraphKind(schema *ir.Schema, member graphdesc.Member, described graphdesc.Kind, versionField bool) (VersionGraphKindInfo, error) {
 	td := member.Type
 	kind := VersionGraphKindInfo{
 		Kind:     member.Kind,
@@ -131,7 +134,7 @@ func versionGraphKind(schema *ir.Schema, member graphdesc.Member, described grap
 		}
 		kind.Columns = append(kind.Columns, info)
 	}
-	if !seen[described.Version] {
+	if versionField && !seen[described.Version] {
 		kind.Columns = append(kind.Columns, VersionGraphColumnInfo{Column: described.Version, Field: described.Version})
 	}
 	return kind, nil
@@ -173,11 +176,19 @@ func isAuditField(name string) bool {
 	return false
 }
 
-// pyTripleQuoted writes s as a Python triple-quoted string literal: a
-// backslash is escaped, and so is a quote that would end the literal.
+// pyTripleQuoted writes s as a Python triple-quoted string literal whose
+// value is s (pyTripleQuotedBody).
 func pyTripleQuoted(s string) string {
+	return `"""` + pyTripleQuotedBody(s) + `"""`
+}
+
+// pyTripleQuotedBody writes s for the inside of a Python triple-quoted
+// string literal, so the literal's value is s: a backslash is escaped, and
+// so is a quote that would end the literal, the third of a run or the last
+// character; a control character other than a newline or a tab is written
+// as its \xNN escape.
+func pyTripleQuotedBody(s string) string {
 	var b strings.Builder
-	b.WriteString(`"""`)
 	quotes := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]
@@ -191,12 +202,14 @@ func pyTripleQuoted(s string) string {
 		case c == '"':
 			b.WriteByte(c)
 			quotes++
+		case (c < 0x20 && c != '\n' && c != '\t') || c == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, c)
+			quotes = 0
 		default:
 			b.WriteByte(c)
 			quotes = 0
 		}
 	}
-	b.WriteString(`"""`)
 	return b.String()
 }
 
