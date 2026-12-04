@@ -168,6 +168,102 @@ func TestSchemaResolverTakesAFileItCannotReadToNameEveryService(t *testing.T) {
 	require.NotContains(t, res.Paths, "schemas/services/shop-api/src/api.schema.ts")
 }
 
+func TestSchemaResolverIgnoresCommentsAndMarkdown(t *testing.T) {
+	t.Run("typescript line and block comments do not reach other services", func(t *testing.T) {
+		files := testFiles()
+		files["schemas/services/shop-db/src/db.schema.ts"] = MemoryFile{Data: []byte(
+			"// Read by @acme/shop-api and shop.\n" +
+				"/* Also referenced in prose: shop-api */\n" +
+				"export class Product {}\n",
+		)}
+		res, err := resolve(t, files, ir.TaskSchemaInput, `{"service":"shop-db"}`)
+		require.NoError(t, err)
+		require.NotContains(t, res.Paths, "schemas/services/shop-api/src/api.schema.ts")
+		require.NotContains(t, res.Paths, "schemas/services/shop/src/shop.schema.yaml")
+	})
+
+	t.Run("yaml and toml hash comments do not reach other services", func(t *testing.T) {
+		files := testFiles()
+		files["schemas/services/shop/src/shop.schema.yaml"] = MemoryFile{Data: []byte(
+			"# Previously depended on shop-db and @acme/shop-api\n" +
+				"name: shop # not shop-db\n",
+		)}
+		files["schemas/services/shop/meta.toml"] = MemoryFile{Data: []byte(
+			"# See shop-api and shop-db\n" +
+				"owner = \"core\" # shop-api\n",
+		)}
+		res, err := resolve(t, files, ir.TaskSchemaInput, `{"service":"shop"}`)
+		require.NoError(t, err)
+		require.NotContains(t, res.Paths, "schemas/services/shop-db/src/db.schema.ts")
+		require.NotContains(t, res.Paths, "schemas/services/shop-api/src/api.schema.ts")
+	})
+
+	t.Run("markdown files name nothing but stay in owning service paths", func(t *testing.T) {
+		files := testFiles()
+		files["schemas/services/shop-db/README.MD"] = MemoryFile{Data: []byte(
+			"# shop-db\nConsumed by @acme/shop-api and shop.\n",
+		)}
+		files["schemas/services/shop-db/docs/guide.mdx"] = MemoryFile{Data: []byte(
+			"import Foo from '@acme/shop-api';\nSee shop.\n",
+		)}
+		files["schemas/services/shop-db/docs/CHANGELOG.md"] = MemoryFile{Data: bytes.Repeat([]byte("x"), ManifestLimit+1)}
+		res, err := resolve(t, files, ir.TaskSchemaInput, `{"service":"shop-db"}`)
+		require.NoError(t, err)
+		require.NotContains(t, res.Paths, "schemas/services/shop-api/src/api.schema.ts")
+		require.NotContains(t, res.Paths, "schemas/services/shop/src/shop.schema.yaml")
+		require.Contains(t, res.Paths, "schemas/services/shop-db/README.MD")
+		require.Contains(t, res.Paths, "schemas/services/shop-db/docs/guide.mdx")
+		require.Contains(t, res.Paths, "schemas/services/shop-db/docs/CHANGELOG.md")
+	})
+
+	t.Run("glob string before import still reaches target service", func(t *testing.T) {
+		files := testFiles()
+		files["schemas/services/shop/src/check.ts"] = MemoryFile{Data: []byte(
+			"const globs = [\"schemas/**/*.ts\"];\n" +
+				"import { ShopDb } from \"@acme/shop-db\";\n" +
+				"export const used = [globs, ShopDb];\n",
+		)}
+		res, err := resolve(t, files, ir.TaskSchemaInput, `{"service":"shop"}`)
+		require.NoError(t, err)
+		require.Contains(t, res.Paths, "schemas/services/shop-db/src/db.schema.ts")
+	})
+
+	t.Run("typescript triple-slash directive still reaches target service", func(t *testing.T) {
+		files := testFiles()
+		files["schemas/services/shop/src/types.d.ts"] = MemoryFile{Data: []byte(
+			"/// <reference path=\"../shop-db/src/db.schema.ts\" />\n" +
+				"// Not a directive: shop-api\n",
+		)}
+		res, err := resolve(t, files, ir.TaskSchemaInput, `{"service":"shop"}`)
+		require.NoError(t, err)
+		require.Contains(t, res.Paths, "schemas/services/shop-db/src/db.schema.ts")
+		require.NotContains(t, res.Paths, "schemas/services/shop-api/src/api.schema.ts")
+	})
+
+	t.Run("jsonc and tsconfig strip comments while plain json scans raw bytes", func(t *testing.T) {
+		files := testFiles()
+		files["schemas/services/shop/tsconfig.json"] = MemoryFile{Data: []byte(
+			"{\n  // Do not depend on shop-api\n  /* @acme/shop-api */\n  \"compilerOptions\": {}\n}\n",
+		)}
+		files["schemas/services/shop/tsconfig.test.json"] = MemoryFile{Data: []byte(
+			"{ // shop-api\n}\n",
+		)}
+		files["schemas/services/shop/settings.jsonc"] = MemoryFile{Data: []byte(
+			"{ /* shop-api */ \"ok\": true }\n",
+		)}
+		res, err := resolve(t, files, ir.TaskSchemaInput, `{"service":"shop"}`)
+		require.NoError(t, err)
+		require.NotContains(t, res.Paths, "schemas/services/shop-api/src/api.schema.ts")
+
+		// A plain .json file (not tsconfig*.json) is scanned raw without comment stripping.
+		files["schemas/services/shop/extra.json"] = MemoryFile{Data: []byte("// shop-db\n")}
+		res, err = resolve(t, files, ir.TaskSchemaInput, `{"service":"shop"}`)
+		require.NoError(t, err)
+		require.Contains(t, res.Paths, "schemas/services/shop-db/src/db.schema.ts")
+		require.NotContains(t, res.Paths, "schemas/services/shop-api/src/api.schema.ts")
+	})
+}
+
 func TestHoldsName(t *testing.T) {
 	for _, c := range []struct {
 		text, name string
@@ -425,5 +521,352 @@ func TestRenderGolden(t *testing.T) {
 func TestRenderOfASchemaWithNoTask(t *testing.T) {
 	got, err := RenderBytes(&ir.Schema{Name: "repo-tasks", Kind: ir.SchemaKindTasks})
 	require.NoError(t, err)
-	require.Equal(t, "{\n  \"tasks\": {},\n  \"version\": 1\n}\n", string(got))
+	require.Equal(t, "{\n  \"tasks\": {},\n  \"version\": 2\n}\n", string(got))
+}
+
+func TestRenderOutputKeyBy(t *testing.T) {
+	schema := &ir.Schema{
+		Name: "repo-tasks",
+		Kind: ir.SchemaKindTasks,
+		Types: map[string]*ir.TypeDef{
+			"Repo": {Name: "Repo", Tasks: &ir.TasksDecl{Image: testImage, Platform: "linux/amd64"}},
+			"Build": {Name: "Build", Task: &ir.TaskDecl{
+				Run: []string{"make", "build"},
+				Outputs: []ir.TaskOutput{
+					{Name: "default-out", Paths: []string{"dist/a"}},
+					{Name: "explicit-key", Kind: ir.TaskOutputValue, KeyBy: ir.TaskOutputKeyByKey},
+					{Name: "content-paths", Paths: []string{"dist/b"}, KeyBy: ir.TaskOutputKeyByContent},
+					{Name: "content-image", Kind: ir.TaskOutputImage, KeyBy: ir.TaskOutputKeyByContent},
+					{Name: "content-value", Kind: ir.TaskOutputValue, KeyBy: ir.TaskOutputKeyByContent},
+				},
+			}},
+		},
+	}
+
+	file, err := Render(schema)
+	require.NoError(t, err)
+	require.Equal(t, tasks.FileVersion, file.Version)
+
+	byName := map[string]tasks.Output{}
+	for _, out := range file.Tasks["build"].Outputs {
+		byName[out.Name] = out
+	}
+	require.Equal(t, "", byName["default-out"].KeyBy)
+	require.Equal(t, tasks.OutputKeyByKey, byName["default-out"].OutputKeyBy())
+	require.Equal(t, "", byName["explicit-key"].KeyBy, "explicit default keyBy is omitted in canonical tasks.json")
+	require.Equal(t, tasks.OutputKeyByKey, byName["explicit-key"].OutputKeyBy())
+	require.Equal(t, tasks.OutputKeyByContent, byName["content-paths"].KeyBy)
+	require.Equal(t, tasks.OutputKeyByContent, byName["content-image"].KeyBy)
+	require.Equal(t, tasks.OutputKeyByContent, byName["content-value"].KeyBy)
+
+	raw, err := RenderBytes(schema)
+	require.NoError(t, err)
+	decoded, err := tasks.Decode(raw)
+	require.NoError(t, err)
+	again, err := decoded.Encode()
+	require.NoError(t, err)
+	require.Equal(t, string(raw), string(again))
+
+	var doc struct {
+		Version int `json:"version"`
+		Tasks   map[string]struct {
+			Outputs []map[string]any `json:"outputs"`
+		} `json:"tasks"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	require.Equal(t, 2, doc.Version)
+	for _, out := range doc.Tasks["build"].Outputs {
+		switch out["name"] {
+		case "default-out", "explicit-key":
+			_, hasKeyBy := out["keyBy"]
+			require.False(t, hasKeyBy, "output %s should omit default keyBy", out["name"])
+		case "content-paths", "content-image", "content-value":
+			require.Equal(t, "content", out["keyBy"], "output %s should emit keyBy content", out["name"])
+		default:
+			t.Fatalf("unexpected output %v", out["name"])
+		}
+	}
+}
+
+func discoverUnits(t *testing.T, files map[string]MemoryFile, kind, spec string) ([]registry.TaskUnit, error) {
+	t.Helper()
+	reg := testRegistry(t)
+	if err := reg.CheckTaskUnits(kind, json.RawMessage(spec)); err != nil {
+		return nil, err
+	}
+	resolver, ok := reg.TaskResolver(kind)
+	require.True(t, ok)
+	require.NotNil(t, resolver.Units)
+	return resolver.Units(registry.TaskUnitsRequest{
+		Tree:   MemoryTree(FormatSHA1, files),
+		Family: "fam",
+		Spec:   json.RawMessage(spec),
+	})
+}
+
+func TestUnitsPath(t *testing.T) {
+	f := func(s string) MemoryFile { return MemoryFile{Data: []byte(s)} }
+	files := map[string]MemoryFile{
+		"python/billing/pyproject.toml":    f("[project]\nname = \"billing\"\n"),
+		"python/billing/app.py":            f("print('billing')\n"),
+		"python/orders/pyproject.toml":     f("[project]\nname = \"orders\"\n"),
+		"python/orders/app.py":             f("print('orders')\n"),
+		"python/orders/sub/pyproject.toml": f("[project]\nname = \"sub\"\n"),
+		"python/orders/sub/worker.py":      f("print('sub')\n"),
+		"python/legacy/pyproject.toml":     f("[project]\nname = \"legacy\"\n"),
+		"extra/tools/pyproject.toml":       f("[project]\nname = \"tools\"\n"),
+		"go/main.go":                       f("package main\n"),
+	}
+
+	units, err := discoverUnits(t, files, ir.TaskPathInput, `{"paths":["python/*"],"marker":"pyproject.toml","exclude":["python/legacy"]}`)
+	require.NoError(t, err)
+	require.Equal(t, []registry.TaskUnit{
+		{
+			Dir:  "python/billing",
+			File: "python/billing/pyproject.toml",
+			Root: "python",
+			Spec: json.RawMessage(`{"paths":["python/billing"]}`),
+		},
+		{
+			Dir:    "python/orders",
+			File:   "python/orders/pyproject.toml",
+			Root:   "python",
+			Nested: []string{"python/orders/sub"},
+			Spec:   json.RawMessage(`{"exclude":["python/orders/sub"],"paths":["python/orders"]}`),
+		},
+		{
+			Dir:  "python/orders/sub",
+			File: "python/orders/sub/pyproject.toml",
+			Root: "python",
+			Spec: json.RawMessage(`{"paths":["python/orders/sub"]}`),
+		},
+	}, units)
+
+	// Multiple paths clear Root so unit dirs stay qualified.
+	units, err = discoverUnits(t, files, ir.TaskPathInput, `{"paths":["python/billing","extra/*"],"marker":"pyproject.toml"}`)
+	require.NoError(t, err)
+	require.Len(t, units, 2)
+	require.Equal(t, "", units[0].Root)
+	require.Equal(t, "extra/tools", units[0].Dir)
+	require.Equal(t, "python/billing", units[1].Dir)
+
+	// Root unit (dir == "") uses a valid pattern and excludes nested unit dirs.
+	rootFiles := map[string]MemoryFile{
+		"pyproject.toml":     f("[project]\nname = \"root\"\n"),
+		"app.py":             f("print('root')\n"),
+		"sub/pyproject.toml": f("[project]\nname = \"sub\"\n"),
+		"sub/mod.py":         f("print('sub')\n"),
+	}
+	units, err = discoverUnits(t, rootFiles, ir.TaskPathInput, `{"paths":["**"],"marker":"pyproject.toml"}`)
+	require.NoError(t, err)
+	require.Len(t, units, 2)
+	require.Equal(t, "", units[0].Dir)
+	require.Equal(t, "pyproject.toml", units[0].File)
+	require.Equal(t, []string{"sub"}, units[0].Nested)
+	require.Equal(t, json.RawMessage(`{"exclude":["sub"],"paths":["**"]}`), units[0].Spec)
+	// Confirm the root unit's generated spec resolves cleanly through resolvePath.
+	resolvedRoot, err := resolve(t, rootFiles, ir.TaskPathInput, string(units[0].Spec))
+	require.NoError(t, err)
+	require.Equal(t, []string{"app.py", "pyproject.toml"}, resolvedRoot.Paths)
+
+	// Invalid marker and invalid patterns are refused.
+	for _, bad := range []struct {
+		spec string
+		want string
+	}{
+		{`{"paths":["python/*"],"marker":"sub/pyproject.toml"}`, "single file name"},
+		{`{"paths":["python/*"],"marker":"*.toml"}`, "single file name"},
+		{`{"paths":["../outside"],"marker":"pyproject.toml"}`, "leaves the repository"},
+		{`{"paths":["python/*"],"marker":"pyproject.toml","exclude":["/abs"]}`, "is absolute"},
+	} {
+		_, err := discoverUnits(t, files, ir.TaskPathInput, bad.spec)
+		require.ErrorContains(t, err, bad.want, bad.spec)
+	}
+}
+
+func TestUnitsSchema(t *testing.T) {
+	files := testFiles()
+
+	// Multiple roots require naming root.
+	_, err := discoverUnits(t, files, ir.TaskSchemaInput, `{}`)
+	require.ErrorContains(t, err, `the commit holds 2 schemas roots ("other/schemas", "schemas"); name one with root`)
+
+	// Explicit root returns every service in that root.
+	units, err := discoverUnits(t, files, ir.TaskSchemaInput, `{"root":"schemas"}`)
+	require.NoError(t, err)
+	require.Equal(t, []registry.TaskUnit{
+		{
+			Name: "shop",
+			Dir:  "schemas/services/shop",
+			File: "schemas/services/shop/schema.config.yaml",
+			Root: "schemas",
+			Spec: json.RawMessage(`{"root":"schemas","service":"shop"}`),
+		},
+		{
+			Name: "shop-api",
+			Dir:  "schemas/services/shop-api",
+			File: "schemas/services/shop-api/schema.config.ts",
+			Root: "schemas",
+			Spec: json.RawMessage(`{"root":"schemas","service":"shop-api"}`),
+		},
+		{
+			Name: "shop-db",
+			Dir:  "schemas/services/shop-db",
+			File: "schemas/services/shop-db/schema.config.ts",
+			Root: "schemas",
+			Spec: json.RawMessage(`{"root":"schemas","service":"shop-db"}`),
+		},
+	}, units)
+
+	// Missing explicit root fails.
+	_, err = discoverUnits(t, files, ir.TaskSchemaInput, `{"root":"no-such-root"}`)
+	require.ErrorContains(t, err, "the commit holds no schemas root at no-such-root")
+
+	// Unique root at repository root omits "root" in each unit's Spec.
+	rootOnly := map[string]MemoryFile{
+		"services/billing/schema.config.yaml": {Data: []byte("name: billing\n")},
+		"services/orders/schema.config.ts":    {Data: []byte("export default {};\n")},
+	}
+	units, err = discoverUnits(t, rootOnly, ir.TaskSchemaInput, ``)
+	require.NoError(t, err)
+	require.Equal(t, []registry.TaskUnit{
+		{
+			Name: "billing",
+			Dir:  "services/billing",
+			File: "services/billing/schema.config.yaml",
+			Root: "",
+			Spec: json.RawMessage(`{"service":"billing"}`),
+		},
+		{
+			Name: "orders",
+			Dir:  "services/orders",
+			File: "services/orders/schema.config.ts",
+			Root: "",
+			Spec: json.RawMessage(`{"service":"orders"}`),
+		},
+	}, units)
+
+	// Zero roots fails.
+	_, err = discoverUnits(t, map[string]MemoryFile{"README.md": {Data: []byte("hi")}}, ir.TaskSchemaInput, `{}`)
+	require.ErrorContains(t, err, "the commit holds no schemas root")
+}
+
+func TestRenderFamilies(t *testing.T) {
+	no := false
+	buildSchema := func(reverse bool) *ir.Schema {
+		flip := func(xs []string) []string {
+			out := append([]string(nil), xs...)
+			if reverse {
+				for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+					out[i], out[j] = out[j], out[i]
+				}
+			}
+			return out
+		}
+		uses := []ir.TaskUse{
+			{Task: "Lint", Output: "report"},
+			{Family: "SchemaFamily", Output: "generated", By: "covering"},
+			{Family: "SchemaFamily", Output: "generated", By: "unit", Optional: true},
+		}
+		after := []ir.TaskFamilyAfter{
+			{Task: "Lint"},
+			{Family: "SchemaFamily", By: "unit", Optional: true},
+			{Family: "SchemaFamily"},
+		}
+		if reverse {
+			uses[0], uses[2] = uses[2], uses[0]
+			after[0], after[2] = after[2], after[0]
+		}
+		return &ir.Schema{
+			Name: "repo-tasks",
+			Kind: ir.SchemaKindTasks,
+			Types: map[string]*ir.TypeDef{
+				"Repo": {Name: "Repo", Tasks: &ir.TasksDecl{Image: testImage, Platform: "linux/amd64"}},
+				"Lint": {Name: "Lint", Task: &ir.TaskDecl{
+					Run:     []string{"golangci-lint", "run"},
+					Outputs: []ir.TaskOutput{{Name: "report", Kind: ir.TaskOutputValue}},
+				}},
+				"SchemaFamily": {Name: "SchemaFamily", TaskFamily: &ir.TaskFamilyDecl{
+					Over: ir.TaskFamilyOver{
+						Kind:    ir.TaskSchemaInput,
+						Spec:    map[string]any{"root": "schemas"},
+						Include: flip([]string{"schemas/services/shop-api", "schemas/services/shop-db"}),
+						Exclude: flip([]string{"schemas/services/legacy", "schemas/services/tmp"}),
+						Holds:   flip([]string{"**/*.ts", "**/*.yaml"}),
+					},
+					Run: []string{"superschematic", "build", "{unit.dir}"},
+					Outputs: []ir.TaskOutput{
+						{Name: "generated", Paths: flip([]string{"schemas/dist/{unit}", "schemas/gen/{unit}"}), KeyBy: ir.TaskOutputKeyByContent},
+						{Name: "meta", Kind: ir.TaskOutputValue, KeyBy: ir.TaskOutputKeyByKey},
+					},
+					Sections: map[string]map[string]any{"forge": {"tier": "pr"}},
+					UnitSections: map[string]map[string]map[string]any{
+						"shop-api": {"forge": {"timeoutSeconds": 600}},
+					},
+				}},
+				"PyTest": {Name: "PyTest", TaskFamily: &ir.TaskFamilyDecl{
+					Over: ir.TaskFamilyOver{
+						Kind:       ir.TaskPathInput,
+						Spec:       map[string]any{"marker": "pyproject.toml", "paths": []any{"python/*"}},
+						Name:       "dir",
+						AllowEmpty: true,
+					},
+					Run:      []string{"pytest", "{unit.dir}"},
+					Inputs:   []ir.TaskInput{{Kind: ir.TaskPathInput, Spec: map[string]any{"paths": []any{"go.mod"}}}},
+					Uses:     uses,
+					After:    after,
+					Services: []ir.TaskService{{Name: "valkey", Image: "valkey@" + testOther}, {Name: "postgres", Image: "postgres@" + testOther}},
+					Env:      map[string]string{"UNIT": "{unit}"},
+					Image:    testOther,
+					Platform: "linux/arm64",
+					Hermetic: &no,
+				}},
+				"Release": {Name: "Release", Task: &ir.TaskDecl{
+					Run: []string{"release.sh"},
+					Uses: []ir.TaskUse{
+						{Family: "SchemaFamily", Output: "generated", By: "covering"},
+						{Family: "SchemaFamily", Output: "generated"},
+						{Task: "Lint", Output: "report"},
+					},
+					After: []string{"PyTest", "SchemaFamily"},
+				}},
+			},
+		}
+	}
+
+	got, err := RenderBytes(buildSchema(false))
+	require.NoError(t, err)
+	rev, err := RenderBytes(buildSchema(true))
+	require.NoError(t, err)
+	require.Equal(t, string(got), string(rev), "rendering must be independent of declaration order")
+
+	decoded, err := tasks.Decode(got)
+	require.NoError(t, err)
+	again, err := decoded.Encode()
+	require.NoError(t, err)
+	require.Equal(t, string(got), string(again))
+
+	require.Equal(t, []string{"py-test", "schema-family"}, decoded.FamilyNames())
+	sf := decoded.Families["schema-family"]
+	require.Equal(t, tasks.OutputKeyByContent, sf.Outputs[0].KeyBy)
+	require.Equal(t, "", sf.Outputs[1].KeyBy, "default keyBy omitted on family outputs")
+	require.JSONEq(t, `{"timeoutSeconds":600}`, string(sf.UnitSections["shop-api"]["forge"]))
+
+	pt := decoded.Families["py-test"]
+	require.False(t, pt.Hermetic)
+	require.True(t, pt.Over.AllowEmpty)
+	require.Equal(t, testOther, pt.Image)
+	require.Equal(t, "linux/arm64", pt.Platform)
+	require.Equal(t, []tasks.Service{
+		{Name: "postgres", Image: "postgres@" + testOther},
+		{Name: "valkey", Image: "valkey@" + testOther},
+	}, pt.Services)
+
+	rel := decoded.Tasks["release"]
+	require.Equal(t, []tasks.Use{
+		{Family: "schema-family", Output: "generated"},
+		{Family: "schema-family", Output: "generated", By: "covering"},
+		{Task: "lint", Output: "report"},
+	}, rel.Uses)
+	require.Equal(t, []string{"py-test", "schema-family"}, rel.After)
 }

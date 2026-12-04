@@ -22,14 +22,14 @@ import (
 // newest it reads. PlanVersion is the plan's. A reader refuses a newer
 // version and an unknown field, and names it (Decode, DecodePlan).
 const (
-	FileVersion = 1
-	PlanVersion = 1
+	FileVersion = 2
+	PlanVersion = 2
 )
 
 // KeyVersion is the version of the input key's definition. A change to
 // what a key covers, or to how it is encoded, raises it, and no key of one
 // version equals a key of another.
-const KeyVersion = 2
+const KeyVersion = 3
 
 // FileName is the task file's name in its install directory.
 const FileName = "tasks.json"
@@ -47,6 +47,32 @@ const (
 	OutputValue = "value"
 )
 
+// OutputKeyBy values control how a downstream task's key reads an output:
+// by the producer's input key (the default) or by the output's content digest.
+const (
+	OutputKeyByKey     = "key"
+	OutputKeyByContent = "content"
+)
+
+// Await kinds describe what value a runner supplies for an awaited upstream
+// output when completing a pending task's preKey.
+const (
+	AwaitByContent = "content"
+	AwaitByKey     = "key"
+)
+
+// Edge resolution modes for family references (#936).
+const (
+	EdgeByUnit     = "unit"
+	EdgeByCovering = "covering"
+)
+
+// Family unit naming modes (#936).
+const (
+	FamilyNameDir      = "dir"
+	FamilyNameManifest = "manifest"
+)
+
 // File is the task file: a repository's tasks at a commit.
 type File struct {
 	// Version is FileVersion.
@@ -60,6 +86,10 @@ type File struct {
 
 	// Tasks are the tasks by name.
 	Tasks map[string]Task `json:"tasks"`
+
+	// Families are the task families by name, each expanded per unit when
+	// `tasks plan` runs (#936).
+	Families map[string]Family `json:"families,omitempty"`
 
 	// Sections holds, by section name, the part of each section that
 	// belongs to the file. Only the reader that registered a section reads
@@ -115,10 +145,51 @@ type Input struct {
 	Spec json.RawMessage `json:"spec,omitempty"`
 }
 
-// Use is one output of another task.
+// Use is one output of another task or of a task family (#936).
+// Concrete plans always hold Task and Output alone.
 type Use struct {
-	Task   string `json:"task"`
-	Output string `json:"output"`
+	Task     string `json:"task,omitempty"`
+	Family   string `json:"family,omitempty"`
+	Output   string `json:"output"`
+	By       string `json:"by,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
+}
+
+// FamilyAfter is one ordering edge of a task family: a task, a whole
+// family, or a family by unit (#936).
+type FamilyAfter struct {
+	Task     string `json:"task,omitempty"`
+	Family   string `json:"family,omitempty"`
+	By       string `json:"by,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
+}
+
+// FamilyOver names the resolver and unit set a family expands over (#936).
+type FamilyOver struct {
+	Kind       string          `json:"kind"`
+	Spec       json.RawMessage `json:"spec,omitempty"`
+	Include    []string        `json:"include,omitempty"`
+	Exclude    []string        `json:"exclude,omitempty"`
+	Holds      []string        `json:"holds,omitempty"`
+	Name       string          `json:"name,omitempty"`
+	AllowEmpty bool            `json:"allowEmpty,omitempty"`
+}
+
+// Family declares a task template expanded per unit when `tasks plan` runs (#936).
+type Family struct {
+	Over         FamilyOver                            `json:"over"`
+	Run          []string                              `json:"run"`
+	Inputs       []Input                               `json:"inputs,omitempty"`
+	Uses         []Use                                 `json:"uses,omitempty"`
+	After        []FamilyAfter                         `json:"after,omitempty"`
+	Outputs      []Output                              `json:"outputs,omitempty"`
+	Services     []Service                             `json:"services,omitempty"`
+	Env          map[string]string                     `json:"env,omitempty"`
+	Image        string                                `json:"image,omitempty"`
+	Platform     string                                `json:"platform,omitempty"`
+	Hermetic     bool                                  `json:"hermetic"`
+	Sections     map[string]json.RawMessage            `json:"sections,omitempty"`
+	UnitSections map[string]map[string]json.RawMessage `json:"unitSections,omitempty"`
 }
 
 // Output is one named result: the files at Paths, an image's digest, or a
@@ -127,6 +198,16 @@ type Output struct {
 	Name  string   `json:"name"`
 	Kind  string   `json:"kind"`
 	Paths []string `json:"paths,omitempty"`
+	KeyBy string   `json:"keyBy,omitempty"`
+}
+
+// OutputKeyBy returns the effective keying mode for the output:
+// OutputKeyByKey when KeyBy is empty, otherwise KeyBy.
+func (o Output) OutputKeyBy() string {
+	if o.KeyBy == "" {
+		return OutputKeyByKey
+	}
+	return o.KeyBy
 }
 
 // Service is one service container, by its image's digest.
@@ -162,6 +243,24 @@ func (f *File) ImageOf(name string) string {
 // file's.
 func (f *File) PlatformOf(name string) string {
 	if platform := f.Tasks[name].Platform; platform != "" {
+		return platform
+	}
+	return f.Platform
+}
+
+// ImageOfFamily is the image the task family named name runs from: its own,
+// or the file's.
+func (f *File) ImageOfFamily(name string) string {
+	if image := f.Families[name].Image; image != "" {
+		return image
+	}
+	return f.Image
+}
+
+// PlatformOfFamily is the platform the task family named name runs on: its
+// own, or the file's.
+func (f *File) PlatformOfFamily(name string) string {
+	if platform := f.Families[name].Platform; platform != "" {
 		return platform
 	}
 	return f.Platform
@@ -208,6 +307,16 @@ func (f *File) Names() []string {
 	return names
 }
 
+// FamilyNames returns the families' names, sorted.
+func (f *File) FamilyNames() []string {
+	names := make([]string, 0, len(f.Families))
+	for name := range f.Families {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Encode writes the file as it is committed: keys sorted, a two-space
 // indent and a trailing newline. The same file gives the same bytes on
 // every machine.
@@ -226,6 +335,24 @@ func Decode(data []byte) (*File, error) {
 	if err := strict(data, &f); err != nil {
 		return nil, fmt.Errorf("task file: %w", err)
 	}
+	if f.Version == 1 {
+		if f.Families != nil {
+			return nil, fmt.Errorf("task file: version 1 does not support families; use version %d", FileVersion)
+		}
+		for _, name := range f.Names() {
+			task := f.Tasks[name]
+			for _, out := range task.Outputs {
+				if out.KeyBy != "" {
+					return nil, fmt.Errorf("task file: version 1 does not support keyBy on task %q output %q; use version %d", name, out.Name, FileVersion)
+				}
+			}
+			for _, u := range task.Uses {
+				if u.Family != "" || u.By != "" || u.Optional {
+					return nil, fmt.Errorf("task file: version 1 does not support family uses on task %q; use version %d", name, FileVersion)
+				}
+			}
+		}
+	}
 	if err := validate(fileSchema, data); err != nil {
 		return nil, fmt.Errorf("task file: %w", err)
 	}
@@ -240,7 +367,7 @@ type Plan struct {
 	Version int `json:"version"`
 
 	// KeyVersion names the key definition and the repository's object
-	// format, as `2:sha1`. Keys of two key versions never compare equal.
+	// format, as `3:sha1`. Keys of two key versions never compare equal.
 	KeyVersion string `json:"keyVersion"`
 
 	// Commit is the commit the plan is for. Base is the commit it lands
@@ -259,6 +386,14 @@ type Plan struct {
 	Sections map[string]json.RawMessage `json:"sections,omitempty"`
 }
 
+// Await names an upstream output whose content digest or completed key
+// enters a pending task's key when the runner calls CompleteKey.
+type Await struct {
+	Task   string `json:"task"`
+	Output string `json:"output"`
+	By     string `json:"by"`
+}
+
 // PlanTask is one task of a plan.
 type PlanTask struct {
 	// WorkHash is the hash of the task's work fields at the commit.
@@ -267,8 +402,17 @@ type PlanTask struct {
 	WorkHash     string `json:"workHash"`
 	BaseWorkHash string `json:"baseWorkHash,omitempty"`
 
-	// Key is the input key, or nil for a task that is not hermetic.
-	Key *string `json:"key"`
+	// Key is the input key for a ready hermetic task, or nil for a task
+	// that is not hermetic or is pending (when PreKey is set).
+	Key *string `json:"key,omitempty"`
+
+	// PreKey is the partial input key for a pending hermetic task awaiting
+	// upstream outputs. When non-nil, Key must be nil and Awaits must be
+	// non-empty.
+	PreKey *string `json:"preKey,omitempty"`
+
+	// Awaits lists the upstream outputs needed to complete PreKey.
+	Awaits []Await `json:"awaits,omitempty"`
 
 	// Inputs are the digests of the task's inputs, in the task's order.
 	Inputs []PlanInput `json:"inputs,omitempty"`
@@ -277,8 +421,49 @@ type PlanTask struct {
 	Uses  []Use    `json:"uses,omitempty"`
 	After []string `json:"after,omitempty"`
 
+	// Family, Unit, UnitDir, UnitFile, Run, Env, and Outputs are populated
+	// on tasks expanded from a task family (#936), and omitted on regular
+	// hand-written tasks.
+	Family   string            `json:"family,omitempty"`
+	Unit     string            `json:"unit,omitempty"`
+	UnitDir  string            `json:"unitDir,omitempty"`
+	UnitFile string            `json:"unitFile,omitempty"`
+	Run      []string          `json:"run,omitempty"`
+	Env      map[string]string `json:"env,omitempty"`
+	Outputs  []Output          `json:"outputs,omitempty"`
+
 	// Sections is the task's part of each section.
 	Sections map[string]json.RawMessage `json:"sections,omitempty"`
+}
+
+// MarshalJSON encodes a planned task in one of three mutually exclusive
+// shapes: ready hermetic (key set), pending hermetic (preKey and awaits
+// set, key omitted), or non-hermetic (key is null).
+func (t PlanTask) MarshalJSON() ([]byte, error) {
+	if (t.Family == "") != (t.Unit == "") {
+		return nil, fmt.Errorf("plan task must set both family and unit or neither")
+	}
+	type alias PlanTask
+	switch {
+	case t.Key != nil && t.PreKey != nil:
+		return nil, fmt.Errorf("plan task cannot set both key and preKey")
+	case t.PreKey != nil:
+		if len(t.Awaits) == 0 {
+			return nil, fmt.Errorf("plan task with preKey must have non-empty awaits")
+		}
+		return json.Marshal(alias(t))
+	default:
+		if len(t.Awaits) > 0 {
+			return nil, fmt.Errorf("plan task without preKey cannot have awaits")
+		}
+		return json.Marshal(struct {
+			alias
+			Key *string `json:"key"`
+		}{
+			alias: alias(t),
+			Key:   t.Key,
+		})
+	}
 }
 
 // PlanInput is one resolved input: the digest of the tracked files it
@@ -303,6 +488,23 @@ func DecodePlan(data []byte) (*Plan, error) {
 	var p Plan
 	if err := strict(data, &p); err != nil {
 		return nil, fmt.Errorf("plan: %w", err)
+	}
+	if p.Version == 1 {
+		names := make([]string, 0, len(p.Tasks))
+		for name := range p.Tasks {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			task := p.Tasks[name]
+			if task.PreKey != nil || len(task.Awaits) > 0 {
+				return nil, fmt.Errorf("plan: version 1 does not support preKey or awaits on task %q; use version %d", name, PlanVersion)
+			}
+			if task.Family != "" || task.Unit != "" || task.UnitDir != "" || task.UnitFile != "" ||
+				task.Run != nil || task.Env != nil || task.Outputs != nil {
+				return nil, fmt.Errorf("plan: version 1 does not support family member fields on task %q; use version %d", name, PlanVersion)
+			}
+		}
 	}
 	if err := validate(planSchema, data); err != nil {
 		return nil, fmt.Errorf("plan: %w", err)
