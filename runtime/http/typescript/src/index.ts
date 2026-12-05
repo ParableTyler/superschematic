@@ -737,6 +737,18 @@ export type {
   MemoryStoreDurableStreamBrokerOptions,
 } from './durable-stream.js';
 export {
+  AGENT_EXECUTION_MODES,
+  runRemoteBodyTether,
+  validateAgentExecutionConfig,
+  type AgentExecutionMode,
+  type RemoteBodyTetherContext,
+  type RemoteBodyTetherOptions,
+  type RemoteBodyTetherResult,
+  type RemoteLeaseClient,
+  type RemoteLeaseDirective,
+  type RemotePresenceClient,
+} from './agents-remote.js';
+export {
   EMPTY_BODY_SHA256,
   FederatedVoucherVerifier,
   InMemoryPublicKeyBindingStore,
