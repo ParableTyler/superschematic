@@ -970,6 +970,9 @@ type APIOutput struct {
 	// ConformanceTrace arms the router's runtime conformance seams (#928).
 	ConformanceTrace bool
 
+	// FilterCopies holds whole-filter copy helpers for hand-written list
+	// operations whose item is a @source view of a dependency table (D112).
+	FilterCopies []FilterCopyInfo
 	// Subscriptions carries outputs.api.subscriptions (#927), nil when unset.
 	Subscriptions *apigen.SubscriptionsConfig
 }
@@ -1480,6 +1483,7 @@ func Generate(schema *ir.Schema, apiOutput *apigen.APIOutput, opts Options) (*AP
 	}
 	byNamespace := map[string]*NamespaceInfo{}
 	webhookProviders := map[string]struct{}{}
+	filterTableCache := map[string]map[string]*sqlutil.TableModel{}
 	for _, ep := range apiOutput.Endpoints {
 		// The user model's operations are the identity runtime's (D50): the
 		// implementation interfaces leave them out, and the router mounts
@@ -1615,6 +1619,9 @@ func Generate(schema *ir.Schema, apiOutput *apigen.APIOutput, opts Options) (*AP
 			byNamespace[endpoint.Namespace] = ns
 		}
 		ns.Endpoints = append(ns.Endpoints, endpoint)
+		if fc, ok := buildFilterCopy(schema, opts.Dependencies, ep, endpoint, filterTableCache); ok {
+			output.FilterCopies = append(output.FilterCopies, fc)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(byNamespace)) {
 		ns := *byNamespace[name]
@@ -3019,6 +3026,7 @@ func WriteAPI(output *APIOutput, outputDir string) error {
 		{output.HasProviders(), "providers.tmpl", ProvidersFile},
 		{output.HasRuntime(), "runtime.tmpl", RuntimeFile},
 		{output.HasAudienceQueues(), "audience.tmpl", AudienceFile},
+		{output.HasFilterCopies(), "filters.tmpl", FiltersFile},
 	} {
 		if file.write {
 			if err := generateFile(file.template, filepath.Join(outputDir, file.name), output); err != nil {
