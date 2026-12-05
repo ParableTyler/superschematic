@@ -7338,6 +7338,10 @@
           },
           "type": "array"
         },
+        "materialized": {
+          "default": false,
+          "type": "boolean"
+        },
         "migration": {
           "type": "string"
         },

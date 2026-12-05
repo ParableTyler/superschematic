@@ -656,7 +656,8 @@ type Repository struct {
 // in PascalCase, then go.orm_relation_filter_suffix (D163).
 type PathRelation struct {
 	sqlutil.ToOne
-	GoField string
+	GoField      string
+	OrderGoField string
 }
 
 // ManyRelation is a one-to-many relation a filter reaches through (D108,
@@ -850,6 +851,7 @@ type Field struct {
 	// entity. Empty for every other field.
 	VariantByFunc    string
 	VariantByBody    string
+	VariantByDBName  string
 	IsNullableEnum   bool // optional enum: typegen emits *Enum
 	IsNullableScalar bool // optional scalar typegen emits as *Scalar (an integer-like one only without a default, or DistinctNull)
 	IsNullableBool   bool // optional boolean, number or string typegen emits as a pointer (codegen.GoOptionalShapes): *bool for a boolean without a default
@@ -2633,9 +2635,10 @@ func targetPrimaryKeyIsPointer(targetType string, schema *ir.Schema, scalars map
 // FilterField the filter of its foreign key, and Pointer marks an optional
 // relation, a pointer on the target's struct.
 type HasManyBack struct {
-	GoField     string
-	FilterField string
-	Pointer     bool
+	GoField         string
+	FilterField     string
+	QualifiedColumn string
+	Pointer         bool
 }
 
 // attachSeats gives each repository whose table implements Seats the seat
@@ -2763,7 +2766,12 @@ func attachHasManyBacks(repositories []Repository) {
 					continue
 				}
 				goField := codegen.ToPascalCase(back.FieldName)
-				rel.Back = &HasManyBack{GoField: goField, FilterField: goField + "ID", Pointer: !back.IsRequired}
+				rel.Back = &HasManyBack{
+					GoField:         goField,
+					FilterField:     goField + "ID",
+					QualifiedColumn: sqlutil.Qualify(target.TableName, back.DBColumnName),
+					Pointer:         !back.IsRequired,
+				}
 				break
 			}
 		}
@@ -2862,7 +2870,16 @@ func attachTable(repo *Repository, table *sqlutil.TableModel) error {
 	repo.SortFields = sortFields(repo.Fields)
 	repo.SearchCondition = sqlutil.SearchConditionOf(table)
 	for _, rel := range table.ToOne {
-		repo.PathRelations = append(repo.PathRelations, PathRelation{ToOne: rel, GoField: codegen.ToPascalCase(rel.Field)})
+		goField := codegen.ToPascalCase(rel.Field)
+		orderGoField := goField
+		if orderGoField == "Field" || orderGoField == "Desc" {
+			orderGoField += "Relation"
+		}
+		repo.PathRelations = append(repo.PathRelations, PathRelation{
+			ToOne:        rel,
+			GoField:      goField,
+			OrderGoField: orderGoField,
+		})
 	}
 	for _, c := range table.Columns {
 		if c.IsIDList() {

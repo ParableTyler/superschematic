@@ -646,6 +646,10 @@ type TableModel struct {
 	// decision receipt tables (#925): repositories omit mutating writes.
 	AppendOnlyAudit bool
 
+	// Materialized is true on a materialized projection view (#664), whose
+	// repository exposes Refresh / refresh.
+	Materialized bool
+
 	// Moderation names what the table is to the composable moderation
 	// runtime (#931): reports, restrictions, audit or escalations.
 	Moderation string

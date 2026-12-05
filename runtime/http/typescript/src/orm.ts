@@ -276,6 +276,9 @@ export interface TableStatements {
   readonly tenantAnd?: string;
   readonly tenantSetLocal?: string;
   readonly tenantBypassLocal?: string;
+  /** Refresh statements for a materialized projection view (#664). */
+  readonly refresh?: string;
+  readonly refreshConcurrently?: string;
   readonly versionFence?: string;
   readonly version?: string;
 }
@@ -556,6 +559,8 @@ export interface TableDefinition {
   readonly tenantColumn?: string;
   /** Tamper-evident hash-chained audit log metadata (#925). */
   readonly auditChain?: AuditChainDefinition;
+  /** Whether this definition backs a PostgreSQL materialized projection view (#664). */
+  readonly materialized?: boolean;
 }
 
 /** Descriptor for an @auditChain or chained @accessLog table (#925). */
@@ -1302,7 +1307,11 @@ export interface Related<Row, Relations, Kind extends 'one' | 'optional' | 'many
 
 /** What a read includes: each relation by its member, true for its rows, or what to read of them. */
 export type IncludeOf<R> = {
-  readonly [K in keyof R]?: R[K] extends Related<infer Row, infer Nested, 'one' | 'optional' | 'many'> ? boolean | ReadOptions<Row, Nested> : never;
+  readonly [K in keyof R]?: R[K] extends Related<infer Row, infer Nested, infer Kind>
+    ? Kind extends 'many'
+      ? boolean | ManyIncludeOptions<Row, Nested>
+      : boolean | ReadOptions<Row, Nested>
+    : never;
 };
 
 /** What a read selects and includes (D90): the members its rows hold, every one unless set, and the relations it loads. */
@@ -1311,6 +1320,28 @@ export interface ReadOptions<Row = unknown, R = unknown> {
   readonly select?: readonly (keyof Row & string)[];
   /** The relations each row holds, loaded with one statement per relation for all of the read's rows. */
   readonly include?: IncludeOf<R>;
+  /** Reads soft-deleted rows too (#664). */
+  readonly includeDeleted?: boolean;
+}
+
+/**
+ * Dotted to-one relation sort paths up to 2 hops (e.g. 'category.name',
+ * 'category.parent.name'), bounded to terminate on self-referential relations (#664).
+ */
+export type RelationOrderPaths<R, Depth extends readonly unknown[] = [unknown, unknown]> = Depth extends readonly [unknown, ...infer Rest]
+  ? {
+      [K in keyof R & string]: R[K] extends Related<infer Row, infer Nested, 'one' | 'optional'>
+        ? `${K}.${keyof Row & string}` | `${K}.${RelationOrderPaths<Nested, Rest>}`
+        : never;
+    }[keyof R & string]
+  : never;
+
+/** Options for including a one-to-many relation: select, nested include, includeDeleted, orderBy, and per-parent limit (#664). */
+export interface ManyIncludeOptions<Row = unknown, R = unknown> extends ReadOptions<Row, R> {
+  /** Order of the related rows for each parent, by own column or to-one relation path (#664). */
+  readonly orderBy?: readonly OrderBy<(keyof Row & string) | RelationOrderPaths<R>>[];
+  /** Maximum number of related rows returned per parent (#664). */
+  readonly limit?: number;
 }
 
 /** The row a read with options O resolves to: the members it selects, and the relations it includes. */
@@ -1344,9 +1375,11 @@ export type Checked<O, T, R> = O &
 
 type CheckedInclude<I, R> = {
   readonly [K in keyof I]: K extends keyof R
-    ? R[K] extends Related<infer Row, infer Nested, 'one' | 'optional' | 'many'>
+    ? R[K] extends Related<infer Row, infer Nested, infer Kind>
       ? I[K] extends object
-        ? Checked<I[K], ReadOptions<Row, Nested>, Nested>
+        ? Kind extends 'many'
+          ? Checked<I[K], ManyIncludeOptions<Row, Nested>, Nested>
+          : Checked<I[K], ReadOptions<Row, Nested>, Nested>
         : I[K]
       : never
     : never;
@@ -1360,8 +1393,8 @@ export interface OrderBy<F extends string> {
 
 /** The options of findOne and findMany. */
 export interface FindOptions<F extends string, Row = unknown, R = unknown> extends ReadOptions<Row, R> {
-  /** The order, by each column in turn. */
-  readonly orderBy?: readonly OrderBy<F>[];
+  /** The order, by each column or to-one relation path in turn (#664). */
+  readonly orderBy?: readonly OrderBy<F | RelationOrderPaths<R>>[];
   /** At most this many rows, 100 unless set; findMany alone. */
   readonly limit?: number;
   /** Skips this many rows first; findMany alone. */
@@ -1578,6 +1611,22 @@ export interface AuditChainRepository<
   exportChain(scopeId?: string, opts?: AuditExportOptions): Promise<ChainExportBundle>;
 }
 
+/** Options for refreshing a materialized projection view (#664). */
+export interface RefreshOptions {
+  /**
+   * Runs `REFRESH MATERIALIZED VIEW CONCURRENTLY` so reads are not blocked
+   * while the view refreshes. Requires the view's unique index and cannot run
+   * inside a transaction block.
+   */
+  readonly concurrently?: boolean;
+}
+
+/** What the repository of a materialized projection view adds (#664). */
+export interface MaterializedViewRepository {
+  /** Recomputes the materialized projection view. */
+  refresh(options?: RefreshOptions): Promise<void>;
+}
+
 /** What the repository of a table with an Encrypted<T> column adds (D85). */
 export interface EncryptedRepository {
   /**
@@ -1610,7 +1659,7 @@ export type VectorMetric = 'cosine' | 'l2' | 'ip';
 export type IterativeScan = 'off' | 'relaxed_order' | 'strict_order';
 
 /** The options of nearest. */
-export interface NearestOptions<Filter, Key = string> {
+export interface NearestOptions<Filter, Key = string, Row = unknown, R = unknown> extends ReadOptions<Row, R> {
   /** The most rows nearest reads, 1 or more; 10 unless set. */
   readonly k?: number;
   /** The metric; cosine unless set. */
@@ -1646,15 +1695,19 @@ export interface Neighbour<Row> {
 }
 
 /** What the repository of a table with a vector column adds (D84). */
-export interface VectorRepository<Row, Filter, VectorField extends string, Key = string> {
+export interface VectorRepository<Row, Filter, VectorField extends string, Key = string, Relations = unknown> {
   /**
    * The rows filter keeps whose field is nearest vector, by the metric,
    * nearest first, at most k of them, each with its distance. A vector
    * index serves the order and finds approximate neighbours; a filter that
    * keeps few rows may leave fewer than k. A row whose field is null has no
-   * distance and is left out.
+   * distance and is left out. Supports select and include (#664).
    */
-  nearest(field: VectorField, vector: readonly number[], options?: NearestOptions<Filter, Key>): Promise<Neighbour<Row>[]>;
+  nearest<const O extends NearestOptions<Filter, Key, Row, Relations> = {}>(
+    field: VectorField,
+    vector: readonly number[],
+    options?: Checked<O, NearestOptions<Filter, Key, Row, Relations>, Relations>
+  ): Promise<Neighbour<Loaded<Row, Relations, O>>[]>;
 }
 
 /** The repository of a soft-deletable table, which can remove a row too. */
@@ -2059,6 +2112,9 @@ function keyText(columns: readonly TableColumn[], values: readonly unknown[]): s
 interface ReadSpec {
   readonly select?: readonly string[];
   readonly include?: Readonly<Record<string, unknown>>;
+  readonly includeDeleted?: boolean;
+  readonly orderBy?: readonly OrderBy<string>[];
+  readonly limit?: number;
 }
 
 /** The columns a read selects, in order, and the members the caller selected, which every other column member leaves the rows for. */
@@ -2554,15 +2610,42 @@ class TableRepository implements PlainRepository<Values> {
   /**
    * The rows filter finds, as findMany reads them with no count, at most
    * limit, with the relations spec includes and need's members besides
-   * what it selects: an include's read of a relation's rows (D90). The
-   * caller strips them once it has mapped them.
+   * what it selects: an include's read of a relation's rows (D90). When
+   * partitionBy and spec.limit are both set (one-to-many include with limit,
+   * #664), rows are capped per parent with ROW_NUMBER() OVER (PARTITION BY fk
+   * ORDER BY ...) <= spec.limit instead of a single outer LIMIT across all
+   * parents. The caller strips them once it has mapped them.
    */
-  private async related(filter: Values, spec: ReadSpec, need: readonly string[], limit: number): Promise<{ rows: Values[]; selection: Selection }> {
+  private async related(
+    filter: Values,
+    spec: ReadSpec,
+    need: readonly string[],
+    limit: number,
+    partitionBy?: string
+  ): Promise<{ rows: Values[]; selection: Selection }> {
     const selection = this.selection(spec, need, false);
     const args: unknown[] = [];
-    const where = this.liveWhere(this.whereOf(this.conditions(filter, args, 0)), false);
+    const order = this.orderBy(spec.orderBy);
+    const where = this.liveWhere(this.whereOf(this.conditions(filter, args, 0)), spec.includeDeleted, order.joins !== '');
     const s = this.def.statements;
-    const { rows } = await run(this.runner, fill(s.findMany, this.selectText(selection), where, '', fill(this.clauses.limit, limit)), args);
+    let rows: Record<string, unknown>[];
+    if (partitionBy !== undefined && spec.limit !== undefined) {
+      if (!Number.isInteger(spec.limit) || spec.limit < 0) {
+        throw new Error(`orm: include limit for ${this.def.name} must be a non-negative integer, not ${String(spec.limit)}`);
+      }
+      if (spec.limit === 0) {
+        return { rows: [], selection };
+      }
+      const fkCol = this.column(partitionBy);
+      const windowOrder = order.clause !== '' ? order.clause : this.clauses.orderBy + fill(this.clauses.orderTerm, this.keyColumn().qualified, 'ASC');
+      const innerSelect = `${this.selectText(selection)}, ROW_NUMBER() OVER (PARTITION BY ${fkCol.qualified}${windowOrder}) AS _rn`;
+      const innerSql = fill(s.findMany, innerSelect, order.joins + where, '', '');
+      const outerCols = selection.columns.map(c => `_w."${columnKey(c.column)}"`).join(', ');
+      const sql = `SELECT ${outerCols} FROM (${innerSql}) AS _w WHERE _w._rn <= ${spec.limit} ORDER BY _w._rn ASC`;
+      ({ rows } = await run(this.runner, sql, args));
+    } else {
+      ({ rows } = await run(this.runner, fill(s.findMany, this.selectText(selection), order.joins + where, order.clause, fill(this.clauses.limit, limit)), args));
+    }
     const decoded = await Promise.all(rows.map(row => this.decode(row)));
     await this.hydrate(decoded, spec.include);
     return { rows: decoded, selection };
@@ -2620,7 +2703,7 @@ class TableRepository implements PlainRepository<Values> {
           }
         } else {
           const column = many.column!;
-          const read = await child.related({ [column]: { in: keys } }, specOf(include[many.name]), [column], this.orm.manyLimit ?? 1000000);
+          const read = await child.related({ [column]: { in: keys } }, specOf(include[many.name]), [column], this.orm.manyLimit ?? 1000000, column);
           for (const row of read.rows) {
             const group = groups.get(row[column]);
             if (group) group.push(row);
@@ -3207,19 +3290,61 @@ class TableRepository implements PlainRepository<Values> {
   }
 
   /** The WHERE of a filter, then the soft-delete condition unless deleted rows are asked for, as Go's FindMany writes it. */
-  private liveWhere(where: string, includeDeleted: boolean | undefined): string {
+  private liveWhere(where: string, includeDeleted: boolean | undefined, qualified = false): string {
     if (!this.def.softDelete || includeDeleted) return where;
+    if (qualified) {
+      const cond = this.def.statements.liveCondition;
+      return where === '' ? this.clauses.where + cond : where + this.clauses.and + cond;
+    }
     return where === '' ? this.def.statements.liveWhere : where + this.def.statements.live;
   }
 
-  private orderBy(orderBy: readonly OrderBy<string>[] | undefined): string {
-    if (!orderBy || orderBy.length === 0) return '';
+  private orderBy(orderBy: readonly OrderBy<string>[] | undefined): { joins: string; clause: string } {
+    if (!orderBy || orderBy.length === 0) return { joins: '', clause: '' };
+    const aliases = new Map<string, string>();
+    const joins: string[] = [];
     const terms = orderBy.map(o => {
-      const column = this.column(o.field);
-      if (column.relation) throw new Error(`orm: ${this.def.name} orders by its columns, not the relation ${o.field}`);
-      return fill(this.clauses.orderTerm, column.qualified, o.desc ? 'DESC' : 'ASC');
+      const dir = o.desc ? 'DESC' : 'ASC';
+      if (!o.field.includes('.')) {
+        const column = this.column(o.field);
+        if (column.relation) throw new Error(`orm: ${this.def.name} orders by its columns, not the relation ${o.field}`);
+        if (column.encrypted) throw new Error(`orm: ${this.def.name} cannot order by encrypted column ${o.field}`);
+        return fill(this.clauses.orderTerm, column.qualified, dir);
+      }
+      const parts = o.field.split('.');
+      let cur: TableRepository = this;
+      let parentAlias = cur.def.table;
+      let path = '';
+      for (let i = 0; i < parts.length - 1; i++) {
+        const seg = parts[i]!;
+        const rel = (cur.def.relations ?? []).find(r => r.field === seg);
+        if (!rel) throw new Error(`orm: ${cur.def.name} has no to-one relation ${JSON.stringify(seg)} in orderBy ${JSON.stringify(o.field)}`);
+        const fkCol = cur.column(rel.column);
+        const target = cur.peer(rel.target);
+        path = path === '' ? seg : `${path}.${seg}`;
+        let alias = aliases.get(path);
+        if (!alias) {
+          alias = `_ord_${joins.length}`;
+          aliases.set(path, alias);
+          const targetKey = target.keyColumn();
+          const leftRef = i === 0 ? fkCol.qualified : `${parentAlias}."${columnKey(fkCol.column)}"`;
+          let on = `${leftRef} = ${alias}."${columnKey(targetKey.column)}"`;
+          if (target.def.softDelete) {
+            const del = target.audit('deletedAt');
+            if (del) on += ` AND ${alias}."${columnKey(del.column)}" IS NULL`;
+          }
+          joins.push(` LEFT JOIN ${target.def.table} AS ${alias} ON ${on}`);
+        }
+        cur = target;
+        parentAlias = alias;
+      }
+      const leafName = parts[parts.length - 1]!;
+      const leaf = cur.column(leafName);
+      if (leaf.relation) throw new Error(`orm: ${cur.def.name} orders by its columns, not the relation ${o.field}`);
+      if (leaf.encrypted) throw new Error(`orm: ${cur.def.name} cannot order by encrypted column ${o.field}`);
+      return fill(this.clauses.orderTerm, `${parentAlias}."${columnKey(leaf.column)}"`, dir);
     });
-    return this.clauses.orderBy + terms.join(', ');
+    return { joins: joins.join(''), clause: this.clauses.orderBy + terms.join(', ') };
   }
 
   async getOne(id: unknown, options: ReadSpec = {}): Promise<Values> {
@@ -3240,7 +3365,7 @@ class TableRepository implements PlainRepository<Values> {
         text = fill(s.getOneFields, repo.selectText(selection));
       }
       const args: unknown[] = [repo.encode(id, repo.keyColumn(), 'key')];
-      let sql = text + s.live;
+      let sql = options.includeDeleted ? text : text + s.live;
       if (tenant) {
         args.push(tenant.tenantId);
         sql += repo.tenantAndSql(args.length);
@@ -3301,10 +3426,11 @@ class TableRepository implements PlainRepository<Values> {
       // field selection does; one that does neither selects every column.
       const selection = TableRepository.selects(options) ? repo.selection(options, [], false) : undefined;
       const args: unknown[] = [];
-      const where = repo.liveWhere(repo.whereOf(repo.conditions(filter, args, 0)), options.includeDeleted);
+      const order = repo.orderBy(options.orderBy);
+      const where = repo.liveWhere(repo.whereOf(repo.conditions(filter, args, 0)), options.includeDeleted, order.joins !== '');
       const s = repo.def.statements;
-      const columns = selection ? repo.selectText(selection) : s.columns;
-      const { rows } = await run(repo.runner, fill(s.findOne, columns, where, repo.orderBy(options.orderBy)), args);
+      const columns = selection ? repo.selectText(selection) : order.joins !== '' ? s.qualifiedColumns : s.columns;
+      const { rows } = await run(repo.runner, fill(s.findOne, columns, order.joins + where, order.clause), args);
       const result = rows.length === 0 ? null : (await repo.loaded(rows, options, selection))[0]!;
       recordConformanceRead(repo.def, result ? [result] : [], tenant);
       return result;
@@ -3316,7 +3442,8 @@ class TableRepository implements PlainRepository<Values> {
     return this.withTenantTransaction(async repo => {
       const selection = TableRepository.selects(options) ? repo.selection(options, [], false) : undefined;
       const args: unknown[] = [];
-      const where = repo.liveWhere(repo.whereOf(repo.conditions(filter, args, 0)), options.includeDeleted);
+      const order = repo.orderBy(options.orderBy);
+      const where = repo.liveWhere(repo.whereOf(repo.conditions(filter, args, 0)), options.includeDeleted, order.joins !== '');
       const c = repo.clauses;
       const limit = options.limit !== undefined && options.limit > 0 ? options.limit : repo.orm.defaultLimit;
       let limitOffset = fill(c.limit, limit);
@@ -3330,7 +3457,7 @@ class TableRepository implements PlainRepository<Values> {
         total = Number(firstValue(counted.rows[0]) ?? 0);
       }
       const columns = selection ? repo.selectText(selection) : s.qualifiedColumns;
-      const { rows } = await run(repo.runner, fill(s.findMany, columns, where, repo.orderBy(options.orderBy), limitOffset), args);
+      const { rows } = await run(repo.runner, fill(s.findMany, columns, order.joins + where, order.clause, limitOffset), args);
       const loaded = await repo.loaded(rows, options, selection);
       recordConformanceRead(repo.def, loaded, tenant);
       return { rows: loaded, total };
@@ -3507,7 +3634,7 @@ class TableRepository implements PlainRepository<Values> {
     });
   }
 
-  async nearest(field: string, vector: readonly number[], options: NearestOptions<Values> = {}): Promise<Neighbour<Values>[]> {
+  async nearest(field: string, vector: readonly number[], options: NearestOptions<Values> & ReadSpec = {}): Promise<Neighbour<Values>[]> {
     this.resolveTenantForReadOrModify();
     const column = this.def.columns.find(c => c.name === field && c.vector);
     const s = this.def.statements;
@@ -3524,6 +3651,7 @@ class TableRepository implements PlainRepository<Values> {
     // The filter's conditions, then the keys it leaves out, then the
     // soft-delete condition, then a vector that may be null's presence;
     // the vector is the last parameter, as the Go ORM's Nearest writes it.
+    const selection = TableRepository.selects(options) ? this.selection(options, [], false) : undefined;
     const args: unknown[] = [];
     const conditions = this.conditions(options.filter, args, 0);
     if (options.excludeIds && options.excludeIds.length > 0) {
@@ -3538,16 +3666,29 @@ class TableRepository implements PlainRepository<Values> {
     if (!column.required) conditions.push(fill(this.clauses.isNotNull, column.qualified));
     args.push(this.encode(vector, column, 'nearest'));
     const by = fill(distance, column.qualified, args.length);
-    const text = fill(s.nearest, s.qualifiedColumns, by, this.whereOf(conditions), by, k);
+    const columns = selection ? this.selectText(selection) : s.qualifiedColumns;
+    const text = fill(s.nearest, columns, by, this.whereOf(conditions), by, k);
     // The index's settings, set for the transaction the read runs in, one
     // of its own when none is open (D89).
     const settings = this.nearestSettings(options);
     const read = async (repo: TableRepository): Promise<Neighbour<Values>[]> => {
       if (settings) await run(repo.runner, settings.text, settings.values);
       const { rows } = await run(repo.runner, text, args);
-      return Promise.all(rows.map(async row => ({ row: await repo.decode(row), distance: Number(row._distance) })));
+      const distances = rows.map(row => Number(row._distance));
+      const loaded = await repo.loaded(rows, options, selection);
+      return loaded.map((row, i) => ({ row, distance: distances[i]! }));
     };
     return settings ? this.atomically(read) : this.withTenantTransaction(read);
+  }
+
+  /** Recomputes a materialized projection view (#664). */
+  async refresh(options: RefreshOptions = {}): Promise<void> {
+    const s = this.def.statements;
+    const sql = options.concurrently ? s.refreshConcurrently : s.refresh;
+    if (!this.def.materialized || !sql) {
+      throw new Error(`orm: ${this.def.name} is not a materialized projection`);
+    }
+    await run(this.runner, sql, []);
   }
 
   /** The statement that sets the vector index's settings the options name, and its values, or undefined when they name none. */
