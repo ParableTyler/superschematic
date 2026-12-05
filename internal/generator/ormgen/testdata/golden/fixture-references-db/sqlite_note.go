@@ -1296,17 +1296,18 @@ func (r *NoteSQLiteRepository) UpsertOneResult(ctx context.Context, input *types
 		if err := r.stampCreate(ctx, input); err != nil {
 			return err
 		}
+		plainUpdate := update
 		record, err := sqliteMembersOf(input)
 		if err != nil {
 			return fmt.Errorf("upsert Note: %w", err)
 		}
 		var args []any
-		sets, compare, next, err := r.sets(update, &args)
+		sets, compare, next, err := r.sets(plainUpdate, &args)
 		if err != nil {
 			return err
 		}
 		if len(sets) > 0 {
-			if sets, args, err = r.stamped(ctx, update, sets, args); err != nil {
+			if sets, args, err = r.stamped(ctx, plainUpdate, sets, args); err != nil {
 				return err
 			}
 		}
@@ -1318,7 +1319,8 @@ func (r *NoteSQLiteRepository) UpsertOneResult(ctx context.Context, input *types
 		if err != nil {
 			return err
 		}
-		out = UpsertResult[*types.Note]{Row: rows[0], Status: upserted.status}
+		row, status := rows[0], upserted.status
+		out = UpsertResult[*types.Note]{Row: row, Status: status}
 		return nil
 	})
 	return out, err
@@ -1393,7 +1395,8 @@ func (r *NoteSQLiteRepository) UpsertMany(ctx context.Context, inputs []*types.N
 			return err
 		}
 		for i, row := range rows {
-			out = append(out, UpsertResult[*types.Note]{Row: row, Status: upserted[i].status})
+			status := upserted[i].status
+			out = append(out, UpsertResult[*types.Note]{Row: row, Status: status})
 		}
 		return nil
 	})
