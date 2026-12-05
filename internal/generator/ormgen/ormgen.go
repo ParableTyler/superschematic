@@ -878,6 +878,10 @@ type Field struct {
 
 	// SQL is the column's parts of the table's statements (D79).
 	SQL sqlutil.ColumnStatements
+
+	// UUIDArrayIn binds a UUID filter's In and NotIn as one uuid[]
+	// parameter (go.orm_uuid_in = "array").
+	UUIDArrayIn bool
 }
 
 // FilterCondition is one operation of a filter as query.go writes its
@@ -900,13 +904,42 @@ type FilterCondition struct {
 // FilterConditions are the conditions of the field's filter, in the order
 // sqlutil.FilterOps gives its kind's operations.
 func (f Field) FilterConditions() []FilterCondition {
-	return filterConditions("f."+codegen.ToPascalCase(f.Name), f.FilterKind, f.SQL.Filter, f.StateEnum != "")
+	conditions := filterConditions("f."+codegen.ToPascalCase(f.Name), f.FilterKind, f.SQL.Filter, f.StateEnum != "")
+	if f.UUIDArrayIn {
+		uuidArrayIn(conditions, f.SQL.Qualified)
+	}
+	return conditions
 }
 
 // FilterConditions are the conditions of the relationship's foreign key
 // filter, f.<Field>ID, a UUID filter.
 func (r Relationship) FilterConditions() []FilterCondition {
-	return filterConditions("f."+codegen.ToPascalCase(r.FieldName)+"ID", sqlutil.FilterUUID, r.SQL.Filter, false)
+	conditions := filterConditions("f."+codegen.ToPascalCase(r.FieldName)+"ID", sqlutil.FilterUUID, r.SQL.Filter, false)
+	if r.UUIDArrayIn {
+		uuidArrayIn(conditions, r.SQL.Qualified)
+	}
+	return conditions
+}
+
+// filterUUIDArray is the operation of a UUID filter's In or NotIn under
+// go.orm_uuid_in = "array", whose ids bind as one uuid[] parameter: as In,
+// an empty or nil list adds no condition.
+const filterUUIDArray = "uuidArray"
+
+// uuidArrayIn rewrites a UUID filter's In and NotIn on the column
+// qualified to bind their ids as one uuid[] parameter.
+func uuidArrayIn(conditions []FilterCondition, qualified string) {
+	for i, c := range conditions {
+		if c.Op != sqlutil.FilterIn {
+			continue
+		}
+		in := qualified + " = ANY($%d::uuid[])"
+		if c.Member == "NotIn" {
+			in = "(" + in + ") IS NOT TRUE"
+		}
+		conditions[i].Op, conditions[i].SQL, conditions[i].Loop = filterUUIDArray, in, ""
+		conditions[i].Value = "uuidListArgs(" + c.Field + "." + c.Member + ")"
+	}
 }
 
 // goFilterKind is the Go ORM's filter of a column of kind: kind, but for a
@@ -1324,6 +1357,10 @@ type Relationship struct {
 	// SQL is the foreign key column's parts of the table's statements
 	// (D79), for a to-one relationship.
 	SQL sqlutil.ColumnStatements
+
+	// UUIDArrayIn binds the foreign key filter's In and NotIn as one uuid[]
+	// parameter (go.orm_uuid_in = "array").
+	UUIDArrayIn bool
 }
 
 // InboundReference is a to-one relationship on another table that points at
@@ -1555,6 +1592,27 @@ func Generate(schema *ir.Schema, opts Options) (*ORMOutput, error) {
 	for _, p := range projections {
 		queueRepositories = append(queueRepositories, Repository{Fields: p.Fields})
 	}
+	hasUUIDArrayIn := false
+	if opts.Naming.Go.BindsUUIDSetsAsArray() {
+		mark := func(fields []Field) {
+			for i := range fields {
+				if fields[i].FilterKind == sqlutil.FilterUUID {
+					fields[i].UUIDArrayIn, hasUUIDArrayIn = true, true
+				}
+			}
+		}
+		for i := range repositories {
+			mark(repositories[i].Fields)
+			for j := range repositories[i].Relationships {
+				if !repositories[i].Relationships[j].IsArray {
+					repositories[i].Relationships[j].UUIDArrayIn, hasUUIDArrayIn = true, true
+				}
+			}
+		}
+		for i := range projections {
+			mark(projections[i].Fields)
+		}
+	}
 	access, err := accessOf(schema, tables, repositories, projections)
 	if err != nil {
 		return nil, err
@@ -1737,7 +1795,7 @@ func Generate(schema *ir.Schema, opts Options) (*ORMOutput, error) {
 		HasVectorHistory:         hasVectorHistory,
 		HasDecimalHistory:        hasDecimalHistory,
 		HasDecimalFilters:        hasDecimalFilters,
-		HasUUIDListFilters:       hasUUIDListFilters,
+		HasUUIDListFilters:       hasUUIDListFilters || hasUUIDArrayIn,
 		HasSeats:                 slices.ContainsFunc(repositories, func(repo Repository) bool { return repo.Seats != nil }),
 		NearestMetrics:           sqlutil.NearestMetrics(),
 		DefaultNearestK:          sqlutil.DefaultNearestK,
