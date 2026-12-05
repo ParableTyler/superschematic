@@ -647,6 +647,10 @@ type TypeScriptAPI struct {
 	// SubscriptionsSSEDisabled is true when outputs.api.subscriptions.sse is false (#927).
 	SubscriptionsSSEDisabled bool
 
+	// Moderation wraps the router's authenticator in moderationAuthenticator,
+	// enforcing active bans and timeouts at the identity seam (#931).
+	Moderation bool
+
 	// CallerKeys is true when a provider the API's config lists calls the
 	// app with its key (#744): the router's authenticator is the API
 	// package's callerAuthenticator, outermost, around the grants' or the
@@ -1887,6 +1891,9 @@ func (s *TypeScriptServer) RuntimeImports() []string {
 	if request, _ := s.routesAuthenticate(); request {
 		// The runtime's routes authenticate as the router does (D153).
 		out = append(out, "requestAuthenticator")
+	}
+	if slices.ContainsFunc(s.APIs, func(a *TypeScriptAPI) bool { return a.Moderation }) {
+		out = append(out, "moderationAuthenticator")
 	}
 	if slices.ContainsFunc(s.APIs, func(a *TypeScriptAPI) bool { return a.WrapAuthenticate != "" }) {
 		out = append(out, "type Authenticator")
