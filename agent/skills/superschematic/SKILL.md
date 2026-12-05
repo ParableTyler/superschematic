@@ -255,6 +255,36 @@ path for when the store is unavailable.
   --trace <file> [--require-actions ...] [--allow-empty] [--json]`, and
   optionally export TLC models with `superschematic conformance export-tla
   <schemas> --out <dir>` (`guides/runtime-conformance/`).
+- **Tamper-evident audit logs and signed decision receipts are declared.**
+  Mark append-only audit tables `@auditChain<T>({ scopeField?, signingKeyEnv?,
+  retentionDays? })` or `@accessLog({ chained: true, ... })` (#925). The build
+  adds `seq`, `prevHash`, `entryHash`, `createdAt`, per-scope unique `(scope,
+  seq)` index, Postgres and SQLite `BEFORE UPDATE OR DELETE` immutability
+  triggers, and append-only `append`/`verifyChain`/`exportChain` repositories
+  (serialized per scope via `pg_advisory_xact_lock` on Postgres and `BEGIN
+  IMMEDIATE` on SQLite). On `Approvals` gates, use `floorFrom` for
+  non-overridable higher-scope policy floors evaluated conjunctively alongside
+  `requirementsFrom`, and `receipts: { table, recordRefusals?, signingKeyEnv? }`
+  (also supported on `@versionGraph`) for Ed25519-signed decision receipts
+  persisted atomically on accept and in an independent audit tx on refusal.
+  Verify exports and receipts offline with `superschematic audit verify
+  <export.json> --pubkey <key>` (`guides/audit-chain/`).
+- **Cross-store erasure is declared.** Mark the root table (single UUID key)
+  `@erasureRoot({ approval?, settleDelaySeconds?, retentionExempt? })`, declare
+  four empty control classes `@erasure("requests" | "manifests" |
+  "servingLeases" | "work")` in the DB schema, and expose routes with
+  `@erasureOperations(Root)` on an API class (never `@publicRoute`) (#926).
+  The build derives a deterministic leaf-to-root `ErasureGraph` across FKs,
+  `@tenantScoped`, `@attachments`, `@references`, `@versioned`, `@versionGraph`,
+  `@searchable` and `@queue`, refuses any reachable retention-bound table
+  (`RequiresRetention()`: `@accessLog` and `@auditChain`) not listed in
+  `retentionExempt` with an anonymization map, generates
+  `erasure_is_root_fenced` and `SSE01` (`403 root_fenced`) triggers, and
+  provides `ServingWriteGuard` short-TTL leases plus a crash-resumable
+  generation-fenced staged executor (`submitted -> inventoried -> approved ->
+  fenced -> drained -> purging -> verifying -> deleted`; abort reversible
+  through `fenced`, `409 erasure_irreversible` from `drained` onward) across
+  Go, TypeScript and Rust (`guides/cross-store-erasure/`).
 - **Who may see a row is declared on its table.** A private folder, a
   shared page, a document that inherits its folder's readers:
   `@audience<Doc>({ owner: "ownerId", inheritFrom: "folder", agents:

@@ -44,6 +44,10 @@ export interface AccessGrantsOperationsConfig {
 }
 
 export interface AccessLogDef {
+  chained?: boolean;
+  retentionDays?: number;
+  scopeField?: string;
+  signingKeyEnv?: string;
 }
 
 export interface AgentsDef {
@@ -94,6 +98,12 @@ export interface AudienceDef {
   inheritFrom?: string;
   owner?: string;
   queue?: string;
+}
+
+export interface AuditChainDef {
+  retentionDays?: number;
+  scopeField?: string;
+  signingKeyEnv?: string;
 }
 
 export interface BehaviorOperationMCP {
@@ -189,6 +199,12 @@ export interface DNSPlacement {
 
 export interface DatabaseDecl {
   hosts: ServiceRef[];
+}
+
+export interface DecisionReceiptsConfig {
+  recordRefusals?: boolean;
+  signingKeyEnv?: string;
+  table: string;
 }
 
 export interface DeployableImage {
@@ -337,6 +353,25 @@ export interface EnvironmentDecl {
   settings?: DeployableSettings[];
   target?: string;
   values?: { [key: string]: unknown };
+}
+
+export interface ErasureDef {
+  part: string;
+}
+
+export interface ErasureOperationsConfig {
+  root: string;
+}
+
+export interface ErasureRetention {
+  anonymize?: string[];
+  table: string;
+}
+
+export interface ErasureRootDef {
+  approval?: string;
+  retentionExempt?: ErasureRetention[];
+  settleDelaySeconds?: number;
 }
 
 export interface EventDef {
@@ -713,6 +748,7 @@ export interface OperationSet {
   comment?: string;
   description?: string;
   encrypted?: boolean;
+  erasureOperations?: ErasureOperationsConfig;
   extensions?: Extensions;
   graphOperations?: GraphOperationsConfig;
   mcp?: OperationSetMCP;
@@ -736,6 +772,7 @@ export interface OperationSetFile {
   comment?: string;
   description?: string;
   encrypted?: boolean;
+  erasureOperations?: ErasureOperationsConfig;
   extensions?: Extensions;
   graphOperations?: GraphOperationsConfig;
   kind: 'OperationSet';
@@ -1196,6 +1233,7 @@ export interface TypeDef {
   allowUnknownFields?: boolean;
   attachments?: AttachmentsDef;
   audience?: AudienceDef;
+  auditChain?: AuditChainDef;
   /**
    * The behaviors the type composes, in the order their checks run. A registry
    * admits the behaviors it registers: the core's and its extensions'.
@@ -1213,6 +1251,8 @@ export interface TypeDef {
   enqueueOnChange?: EnqueueOnChange[];
   envVars?: boolean;
   environment?: EnvironmentDecl;
+  erasure?: ErasureDef;
+  erasureRoot?: ErasureRootDef;
   events?: EventDef[];
   extends?: string;
   extensions?: Extensions;
@@ -1344,6 +1384,7 @@ export interface VersionGraphConfig {
   enqueueOnCommit?: string;
   enqueueOnRelease?: string;
   name?: string;
+  receipts?: DecisionReceiptsConfig;
   schemaEpoch?: number;
   snapshotEvery?: number;
 }

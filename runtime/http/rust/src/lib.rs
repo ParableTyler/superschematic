@@ -17,6 +17,11 @@ pub use http;
 // the postgres feature the grants a party or an agent run reaches rows
 // through.
 pub mod access;
+/// Tamper-evident hash-chained audit logs (`@auditChain`) and signed decision receipts (#925).
+pub mod audit;
+/// Postgres and SQLite runtime stores for `@auditChain` and decision receipts (#925).
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub mod audit_store;
 mod auth;
 mod body;
 // The provider-neutral interface of a bucket an API lists (D54).
@@ -33,6 +38,9 @@ pub mod cors;
 // A FileDownload result (D81, D141): Content-Disposition, ETag, Last-Modified,
 // 304 conditional responses, and sandbox headers.
 pub mod download;
+/// Durable staged cross-store erasure pipeline (`@erasureRoot`) and heartbeated
+/// `ServingWriteGuard` runtime primitive (#926).
+pub mod erasure;
 mod error;
 // The filters of a list operation (FilterBy, D106): the router's reader,
 // and the typed filter an implementation takes.
