@@ -187,6 +187,8 @@ export interface CoreCaller {
   readonly assurance?: { readonly signedInAt?: number; readonly userVerified?: boolean };
   /** The channel kind the call came over (D157, #606): sms, email or another a channel adapter names, for a reply or an inbound message run as its sender, which Comments records as a message's via; absent for a call over the API. */
   readonly channel?: string;
+  /** True when permissions are the answers of the host's own matcher (D103): each permission the host asked it about and was granted. The core holds the caller to those names alone, by equality, and admits nothing that matcher would refuse. */
+  readonly exactPermissions?: boolean;
 }
 
 /** A concurrent-safe list delta for one own list field on an update command (superschematic_rules::ListOp, #814): ids to add, ids to remove, and an optional ceiling on the resulting length. */
@@ -2388,14 +2390,18 @@ function pageFences(dialect: RulesDialect, table: RulesTable, baseConditions: re
     const all = [...baseConditions, ...extra];
     return all.length > 0 ? ` WHERE ${all.join(' AND ')}` : '';
   };
+  // A row is held by its version, which every write of it moves. A table
+  // the layout holds read-only (D152) has none, so nothing in a row says a
+  // write changed what the core read of it: its rows are not held, and the
+  // read is refused rather than checked by key and filter alone. A page of
+  // no rows is held whole by the checks of what matches.
+  if (table.version === '' && page.rows.length > 0) {
+    throw internal(`a read under a lock of rows of ${table.table}, which has no version column, cannot be checked when the command writes: nothing in a row says it moved since (D103)`);
+  }
   const fences: RulesStatement[] = [];
   for (const { key, row } of page.rows) {
-    const values = [...baseValues, keyValue(table, key)];
-    const extra = [`${quote(table.key.column)} = ${placeholder(dialect, values.length)}`];
-    if (table.version !== '') {
-      values.push(row.version);
-      extra.push(`${quote(table.version)} = ${placeholder(dialect, values.length)}`);
-    }
+    const values = [...baseValues, keyValue(table, key), row.version];
+    const extra = [`${quote(table.key.column)} = ${placeholder(dialect, values.length - 1)}`, `${quote(table.version)} = ${placeholder(dialect, values.length)}`];
     fences.push({ text: `EXISTS (SELECT 1 FROM ${quote(table.table)}${where(extra)})`, values, check: true });
   }
   if (page.rows.length === 0) {
