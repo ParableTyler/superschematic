@@ -369,7 +369,7 @@ APIs declare jobs or workers resolves on it only with each placed on
 another target's platform. `Unplaced` says, for such a kind, why the
 target places none and where one runs, which the refusal gives in place
 of that advice: the cloudflare target's derivers, and the kubernetes
-target's every kind but a server. `DatabasePlatforms`
+target's databases, buckets, memory stores, sites and apps. `DatabasePlatforms`
 names, per SQL dialect, the platform of a database whose DB services all
 list that dialect first, in place of the kind's: the local target's
 `local.sqlite`, and the cloudflare target's `cloudflare.hyperdrive` for
@@ -430,7 +430,9 @@ a job on every deploy; with no `Queues`, `stack queue` refuses them, and
 the generated queue workflow gives them no job (`CIEnvironment.Queues`); with
 no `Sites` or `Bundles`, an
 environment with a site, or with a deployable that runs a bundle, does not
-deploy.
+deploy. In an environment that mixes providers, a guest's deployables go
+through its own target's seams: its images, bundles, sites, migrations,
+jobs and `stack queue` on its databases (#643).
 
 A `StateStore` should also be a `registry.StateLocker`, which keeps a
 deploy lock per run beside its manifest (D46, amended): `Lock(ctx, run,
