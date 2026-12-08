@@ -60,13 +60,15 @@ func graphFixture(t *testing.T) apiFixture {
 }
 
 // graphDeps is fixture-graph-api's Deps as the dispatch layer sets it: a
-// pool of its database, which lists postgres first, and the repositories
-// its TypeScript types export.
+// pool of its database, which lists postgres first, the repositories its
+// TypeScript types export, and the facade of the Recipe graph the database
+// declares (#1033).
 var graphDeps = DepsInfo{
 	Database:             graphDB,
 	Dialect:              "postgres",
 	ORM:                  "FixtureVersionGraphDbOrm",
 	DatabaseTypesPackage: "@schemas/fixture-version-graph-db-types",
+	Graphs:               []DepsGraph{{Member: "recipe", Facade: "RecipeGraph"}},
 }
 
 // generateGraph generates the package for fixture, with its MCP endpoint,
@@ -288,6 +290,7 @@ var graphCases = []string{
 	"save writes rows with order keys, and the tree reads them back",
 	"arrange puts a parent's children in the order given",
 	"commit writes a commit, and a stale version is a version conflict",
+	"ref reads a change set and the primary line it names, whose version a merge takes",
 	"a change set is its creator's: another caller is not found, and the override permission lifts the rule",
 	"merge with a tag commits onto the primary line, and history, diff and materialize read it",
 	"release needs its own permission, a second release at the same version conflicts, and released reads the tree",

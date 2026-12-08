@@ -103,6 +103,12 @@ Verification refuses:
 - a `parent.of` that is not a member of the same graph, a `parent.key`
   that is not a UUID field, and an `order` that is not a `Generic.Int64`
   field or a `string` field;
+- a member with a `@searchField`, whose generated `search_text` column
+  the graph's descriptor does not declare, and a `HasMany<Member>` on a
+  table the member declares no relation to, which adds a foreign key to
+  the member's table: a storage adapter refuses a row with a column its
+  descriptor lacks, so no row of the member could be saved. Declare the
+  relation on the member, and search its rows with a query of your own;
 - a `released` member whose `<Member>Released` the schema already defines,
   that has a content field named `entityKey`, `commit` or `sequence`,
   which its released table adds, or that has an `Encrypted<T>` content
@@ -220,7 +226,7 @@ The loader adds `PartReleased`, table `part_released`:
 | `id` | A row id of its own, the table's key. |
 | the member's relation to its root (`recipe`) | The root whose released tree holds the row. The row is deleted with its root. |
 | `entityKey` | The entity's key. A root and an entity key name one row (`uq_part_released_root_entity`). |
-| the member's content fields | Every field of the member that is content: not its key, its audit fields or a field with `@conflictUnit("excluded")`. Each is declared as the member declares it, so its `@searchField`, its validations and its vector come with it. |
+| the member's content fields | Every field of the member that is content: not its key, its audit fields or a field with `@conflictUnit("excluded")`. Each is declared as the member declares it, so its validations and its vector come with it. |
 | `commit`, `sequence` | The released commit that last wrote the row, and that commit's sequence. |
 
 The member's `@index` and `@unique` indexes that name content fields alone
@@ -393,6 +399,52 @@ For a graph named `Recipe`:
 The generated `createdBy`, `updatedBy` and `deletedBy` fields take the
 scalar of the schema's first such audit field in type name order, else the
 root key's.
+
+### Name a generated table in an API schema
+
+No schema file declares these tables, so the build of a TypeScript DB
+schema declares them in its package: `src/tables.generated.ts`, beside the
+service's sentinel, which `src/index.ts` re-exports. It holds a class for
+each generated table, with the fields above and their types, each
+released member's `<Member>Released` among them, and the two enums. `build`
+and `check` write it, rewrite it when a member or a graph changes, and
+remove it when the schema declares no graph. Commit it with the schema's
+files. The loader does not read it: the `@versionGraph` and `@graphMember`
+declarations make the tables.
+
+An API schema imports a generated table from the database's package and
+names it in `@source`, as it names a table a schema file declares:
+
+```ts
+import { PartReleased, RecipeRef } from "@schemas/recipes-db";
+
+// A part of a recipe's released tree.
+@source(PartReleased)
+export abstract class ReleasedPartView {
+  id: Identity.UUID;
+  recipeId: Identity.UUID;
+  entityKey: Identity.UUID;
+  heading: string;
+  sequence: Generic.Int64;
+}
+
+export class ReleasedParts {
+  @auth
+  @rest(HttpMethod.GET, "released-parts")
+  @paginated()
+  @tableOperation()
+  listReleasedParts(): ReleasedPartView[] {
+    throw new Error("schema declaration only");
+  }
+}
+```
+
+The view is checked against the table's fields, and a `@tableOperation`
+reads and lists its rows through the database's repositories. One that
+would write a generated table is refused: the graph's operations write
+them, a ref's version fences every write through it, and a commit and its
+patches are written once. A schema in a data form names the table in its
+`imports` block, as it names any table of another service.
 
 ## The core
 
@@ -1218,11 +1270,18 @@ const { tree } = await graph.released(recipeId);
 ```
 
 `RecipeGraph` has the Go facade's operations, from `createPrimary` to
-`runSweeper`, plus `withActor` and `withWalkCeiling`;
+`runSweeper`, plus `withActor`, `withWalkCeiling` and `inTransaction`;
 `branch(fromRef, name, base?)` is Go's `Branch` and `BranchAt`. A
 conflict's `path`, its `fields` and the members of a group's value and of
 a whole entity's row are the typed value's field names, and
-`entityHistory` gives each entry's `row` as a typed value of its kind. Every write records
+`entityHistory` gives each entry's `row` as a typed value of its kind.
+`inTransaction(tx)` is the graph in a transaction the caller holds, the
+one of the database's repositories (`orm.transaction`) or a pg client
+after `BEGIN`: each operation is a savepoint of it, so its writes commit
+and roll back with the transaction's other writes. A generated API holds
+each graph's facade in its `Deps`
+([A version graph's operations](/superschematic/guides/api-routes/#a-version-graphs-operations)).
+Every write records
 the facade's `actor` and fails with `NoActorError` without one; a sweep
 writes as its options' `actor`. It turns a typed value into a canonical
 row through the value's JSON (an instant is its ISO string) and back
