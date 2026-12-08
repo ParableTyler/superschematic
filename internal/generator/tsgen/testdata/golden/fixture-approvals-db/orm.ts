@@ -107,6 +107,7 @@ export interface NoteFilter {
   pinned?: BoolFilter;
   views?: NumberFilter<number>;
   createdBy?: UuidFilter<T.IdentityUUID>;
+  deletedAt?: DateTimeFilter<T.TemporalDateTime> & NullFilter;
   status?: StringFilter<'draft' | 'published'>;
   statusEnteredAt?: DateTimeFilter<T.TemporalDateTime> & NullFilter;
   _version?: NumberFilter<number>;
@@ -180,7 +181,7 @@ export const noteTable: TableDefinition = {
     { name: "pinned", column: "pinned", field: "pinned", qualified: "note.pinned", boolean: true, required: true, filter: ["eq", "ne", "in", "notIn", "isNull"] },
     { name: "views", column: "views", field: "views", qualified: "note.views", required: true, filter: ["eq", "ne", "gt", "gte", "lt", "lte", "between", "in", "notIn", "isNull"], sortable: true },
     { name: "createdBy", column: "created_by", field: "createdBy", qualified: "note.created_by", uuid: true, required: true, audit: "createdBy", filter: ["eq", "ne", "in", "notIn", "isNull"] },
-    { name: "deletedAt", column: "deleted_at", field: "deletedAt", qualified: "note.deleted_at", timestamp: true, audit: "deletedAt" },
+    { name: "deletedAt", column: "deleted_at", field: "deletedAt", qualified: "note.deleted_at", timestamp: true, audit: "deletedAt", filter: ["eq", "ne", "gt", "gte", "lt", "lte", "between", "in", "notIn", "isNull"] },
     { name: "status", column: "status", field: "status", qualified: "note.status", required: true, filter: ["eq", "ne", "in", "notIn", "ilike", "isNull"], sortable: true },
     { name: "statusEnteredAt", column: "status_entered_at", field: "statusEnteredAt", qualified: "note.status_entered_at", timestamp: true, filter: ["eq", "ne", "gt", "gte", "lt", "lte", "between", "in", "notIn", "isNull"], sortable: true },
     { name: "_version", column: "_version", field: "_version", qualified: "note._version", int64: true, auto: true, required: true, internal: true, filter: ["eq", "ne", "gt", "gte", "lt", "lte", "between", "in", "notIn", "isNull"] },
@@ -222,6 +223,7 @@ export const noteTable: TableDefinition = {
     versionFence: " AND _version = $%d",
     softDeleteIfVersion: "UPDATE note SET deleted_at = $1 WHERE id = $2 AND _version = $3 AND deleted_at IS NULL",
     deleteIfVersion: "DELETE FROM note WHERE id = $1 AND _version = $2",
+    restore: "UPDATE note SET deleted_at = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
   },
   softDelete: true,
   hasVersion: true,

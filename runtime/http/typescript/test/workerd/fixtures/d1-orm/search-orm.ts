@@ -421,7 +421,7 @@ export const noteTable: TableDefinition = {
     { name: "project", column: "project", field: "project", qualified: "note.project", required: true, filter: ["eq", "ne", "in", "notIn", "ilike", "isNull"], sortable: true },
     { name: "title", column: "title", field: "title", qualified: "note.title", required: true, filter: ["eq", "ne", "in", "notIn", "ilike", "isNull"], sortable: true },
     { name: "text", column: "text", field: "text", qualified: "note.text", filter: ["eq", "ne", "in", "notIn", "ilike", "isNull"], sortable: true },
-    { name: "deletedAt", column: "deleted_at", field: "deletedAt", qualified: "note.deleted_at", timestamp: true, audit: "deletedAt" },
+    { name: "deletedAt", column: "deleted_at", field: "deletedAt", qualified: "note.deleted_at", timestamp: true, audit: "deletedAt", filter: ["eq", "ne", "gt", "gte", "lt", "lte", "between", "in", "notIn", "isNull"] },
   ],
   statements: {
     columns: "\"id\", \"project\", \"title\", \"text\", \"deleted_at\"",
@@ -456,6 +456,7 @@ export const noteTable: TableDefinition = {
     softDeleteMany: "UPDATE note SET deleted_at = ?1%s",
     delete: "DELETE FROM note WHERE id = ?1",
     deleteMany: "DELETE FROM note%s",
+    restore: "UPDATE note SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL",
   },
   softDelete: true,
   searchable: {"index":"search_index","document":"","queue":"SearchIndexing","fts":"search_index_fts","indexAudience":{"contains":"EXISTS (SELECT 1 FROM json_each(%s) WHERE json_each.value IN (%s))","placeholder":"?%d"},"table":"note","key":"id","keyType":"text","uuid":true,"title":"title","body":["text"],"scope":"project","deletedAt":"deleted_at"},

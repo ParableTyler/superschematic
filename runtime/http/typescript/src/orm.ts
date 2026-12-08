@@ -68,7 +68,13 @@ createdAt is its default's, so the host's clock stamps neither.
 
 A soft-deletable table, one with deletedAt, stamps deletedAt (and
 deletedBy) on deleteOne and deleteMany, and leaves its deleted rows out of
-every read unless the options include them; hardDeleteOne removes a row.
+every read unless the options include them; hardDeleteOne removes a row,
+and restore(id) clears a deleted row's deletedAt and deletedBy, held to
+what deleteOne is (#1042). With includeDeleted, a filter on deletedAt
+tells the deleted rows from the live ones ({ deletedAt: { isNull: false }
+}) or keeps those deleted in a range (#1049). A filter never drops a
+member: one on a column that has no filter operators throws, naming the
+column.
 
 orm.transaction(fn) runs fn with repositories bound to one connection, and
 query and exec for raw SQL on it, and rolls back when fn throws. Its query
@@ -266,6 +272,8 @@ export interface TableStatements {
   /** A soft delete of one row and of many, which also advance a fence that covers a column they stamp (D119). */
   readonly softDelete: string;
   readonly softDeleteMany: string;
+  /** A restore of the deleted row whose key is $1 (#1042), which advances the fences its soft delete does; absent for a table without deletedAt, and in types written before it. */
+  readonly restore?: string;
   readonly delete: string;
   readonly deleteMany: string;
   /** A table with an Encrypted<T> column's: the rows another key sealed, and their reseal (D85). */
@@ -1196,6 +1204,19 @@ function negationClause(clauses: Clauses, clause: 'ne' | 'noneOf', table: string
   return text;
 }
 
+/** The operations of a time's filter, as sqlutil lists them: what deletedAt takes (#1049). */
+const DELETED_AT_FILTER: readonly string[] = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'between', 'in', 'notIn', 'isNull'];
+
+/**
+ * The operations of a column's filter. deletedAt's are a time's (#1049),
+ * which types written before it leave out: the runtime's own modules
+ * filter by it, and a filter refuses a member it has no operators for.
+ */
+function filterOps(column: TableColumn): readonly string[] | undefined {
+  if (column.filter && column.filter.length > 0) return column.filter;
+  return column.audit === 'deletedAt' && column.timestamp ? DELETED_AT_FILTER : column.filter;
+}
+
 /** The clause of a list filter's contains, overlaps or eq, which types written before them do not carry. */
 function listClause(clauses: Clauses, clause: 'listContains' | 'listOverlaps' | 'listEq', table: string, column: string): string {
   const text = clauses[clause];
@@ -1818,6 +1839,18 @@ export interface SoftDeleteRepository<
 > extends Repository<Row, Create, Update, Filter, OrderField, SortField, UniqueKey, Key, PageKey, Relations, Preconditions, CreateBehaviors, Fences> {
   /** Removes the row whose key is id, deleted or not; NotFoundError when there is none. */
   hardDeleteOne(id: Key): Promise<void>;
+  /**
+   * Restores the soft-deleted row whose key is id (#1042): clears its
+   * deletedAt and deletedBy, so every read holds it again; getOne reads it.
+   * It is held to what deleteOne is: a row the caller may write (D156), and
+   * an acting user, without whom it throws NoUserError. NotFoundError when
+   * the key holds no deleted row, a live row's among them. A unique key
+   * another live row took while this one was deleted fails the restore, as
+   * it fails any write. A table that composes behaviors deletes through the
+   * behaviors' core, whose guards a restore would not run, so its
+   * repository throws for one.
+   */
+  restore(id: Key): Promise<void>;
 }
 
 /**
@@ -3122,7 +3155,7 @@ class TableRepository implements PlainRepository<Values> {
     let n = offset;
     const ordered = [...this.def.columns.filter(col => !col.relation), ...this.def.columns.filter(col => col.relation)];
     for (const column of ordered) {
-      const ops = column.filter;
+      const ops = filterOps(column);
       const member = filter[column.name] as Values | null | undefined;
       // A row rule's list of ids (#735): the rows whose list holds the
       // caller's id, a condition the rule alone writes (HOLDS).
@@ -3142,7 +3175,17 @@ class TableRepository implements PlainRepository<Values> {
           }
         }
       }
-      if (!ops || ops.length === 0 || member === undefined || member === null) continue;
+      if (member === undefined || member === null) continue;
+      if (!ops || ops.length === 0) {
+        // A filter never drops what its caller asks for (#1049): a member
+        // left out would keep the rows the caller meant to leave out. A
+        // member that names no value asks for nothing, as an empty one of
+        // a column with operators does, and a row rule's condition is the
+        // rule's own (HOLDS, above).
+        const asks = typeof member !== 'object' || Object.values(member).some(value => value !== undefined && value !== null);
+        if (!asks) continue;
+        throw new Error(`orm: ${this.def.name}.${column.name} takes no filter: a filter of ${this.def.name} has no operators for it, and would drop the condition`);
+      }
       const q = column.qualified;
       // A JSON column compares JSON values, by the dialect's own conditions
       // where its column holds text (D116).
@@ -5530,6 +5573,41 @@ class TableRepository implements PlainRepository<Values> {
         throw new NotFoundError(`${repo.def.name} ${String(id)} not found`);
       }
       repo.wakeChanges(rowCount);
+      repo.wakeSearch(rowCount);
+    });
+  }
+
+  /**
+   * Restores the soft-deleted row whose key is id (#1042): its deletedAt and
+   * deletedBy cleared by the table's restore statement, so every read holds
+   * it again. It is held to what deleteOne is: the tenant, a row the caller
+   * may write (D156), read among the deleted rows, and an acting user. A key
+   * that holds no deleted row, a live row's among them, is NotFoundError, as
+   * deleteOne's of a row already deleted is. A table that composes behaviors
+   * deletes through the behaviors' core, whose guards a restore would not
+   * run, so its repository refuses one.
+   */
+  async restore(id: unknown): Promise<void> {
+    if (!this.def.softDelete || this.def.readOnly) {
+      throw new Error(`orm: ${this.def.name} keeps no deleted rows of its own, so its repository has no restore`);
+    }
+    if (this.behaviors) {
+      throw new Error(`orm: ${this.def.name} composes behaviors, whose core guards its delete and has no restore to guard (D103): its repository restores no row`);
+    }
+    const restore = this.def.statements.restore;
+    if (!restore) throw new Error(`orm: ${this.def.name}: these types hold no statement for restore: build them again`);
+    const tenant = this.resolveTenantForReadOrModify();
+    return this.withTenantTransaction(async repo => {
+      await repo.requireReach(id, true, true);
+      repo.requireUser();
+      const args: unknown[] = [repo.encode(id, repo.keyColumn(), 'key')];
+      let sql = restore;
+      if (tenant) {
+        args.push(tenant.tenantId);
+        sql += repo.tenantAndSql(args.length);
+      }
+      const { rowCount } = await run(repo.runner, sql, args);
+      if (rowCount === 0) throw new NotFoundError(`${repo.def.name} ${String(id)} not found among its deleted rows`);
       repo.wakeSearch(rowCount);
     });
   }

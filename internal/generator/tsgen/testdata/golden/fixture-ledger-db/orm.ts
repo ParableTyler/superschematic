@@ -264,6 +264,7 @@ export interface EntryFilter {
   createdBy?: UuidFilter<T.IdentityUUID>;
   updatedAt?: DateTimeFilter<T.TemporalDateTime>;
   updatedBy?: UuidFilter<T.IdentityUUID>;
+  deletedAt?: DateTimeFilter<T.TemporalDateTime> & NullFilter;
   /** The rows whose search fields hold each word of the text, in any case (D62). */
   searchText?: string;
   /** The rows whose account is among the Account rows the filter finds (D90). */
@@ -334,7 +335,7 @@ export const entryTable: TableDefinition = {
     { name: "createdBy", column: "created_by", field: "createdBy", qualified: "entry.created_by", uuid: true, required: true, audit: "createdBy", filter: ["eq", "ne", "in", "notIn", "isNull"] },
     { name: "updatedAt", column: "updated_at", field: "updatedAt", qualified: "entry.updated_at", timestamp: true, required: true, audit: "updatedAt", filter: ["eq", "ne", "gt", "gte", "lt", "lte", "between", "in", "notIn", "isNull"], sortable: true },
     { name: "updatedBy", column: "updated_by", field: "updatedBy", qualified: "entry.updated_by", uuid: true, required: true, audit: "updatedBy", filter: ["eq", "ne", "in", "notIn", "isNull"] },
-    { name: "deletedAt", column: "deleted_at", field: "deletedAt", qualified: "entry.deleted_at", timestamp: true, audit: "deletedAt" },
+    { name: "deletedAt", column: "deleted_at", field: "deletedAt", qualified: "entry.deleted_at", timestamp: true, audit: "deletedAt", filter: ["eq", "ne", "gt", "gte", "lt", "lte", "between", "in", "notIn", "isNull"] },
     { name: "deletedBy", column: "deleted_by", field: "deletedBy", qualified: "entry.deleted_by", uuid: true, audit: "deletedBy" },
   ],
   statements: {
@@ -370,6 +371,7 @@ export const entryTable: TableDefinition = {
     softDeleteMany: "UPDATE entry SET deleted_at = $1, deleted_by = $2%s",
     delete: "DELETE FROM entry WHERE id = $1",
     deleteMany: "DELETE FROM entry%s",
+    restore: "UPDATE entry SET deleted_at = NULL, deleted_by = NULL WHERE id = $1 AND deleted_at IS NOT NULL",
   },
   softDelete: true,
   search: "entry.search_text",
