@@ -328,7 +328,13 @@ set whose members each expire (`@key({ use: "set", ttlSeconds, maxMembers
   operation (#696, #927). Default `mode: "snapshot"` streams deduplicated
   views; `mode: "delta"` requires a monotonic `cursorField` and runs an
   overlap-safe 4-step Buffering -> Backfill + `eose` -> Drain (`item`/`gone`
-  with zero row fields on `@audience`/grant revocation) -> Live sequence. Set
+  with zero row fields on `@audience`/grant revocation) -> Live sequence. A
+  hand-written read names its tables in `watches`; narrow each to the path
+  with `{ table, key?, by? }` (`{ table: Task, by: { listId: "id" } }`, the
+  member listed in the table's `@notifyChanges({ by })`), or every open
+  stream reruns on any write to the table (#1052). A read whose answer
+  changes with the clock declares `rerunIntervalSeconds` (#1053), not a short
+  `maxLifetimeSeconds`. Set
   `outputs.api.subscriptions` in `schema.config.ts` (`sse`,
   `multiplexWebSocket`, `maxSubsPerConnection`, `drainJitterMs`,
   `singleflightAuthCacheMs`) to enable single-socket WebSocket multiplexing
@@ -762,6 +768,15 @@ Most are load errors; knowing them saves a build round-trip:
   `covers` or without; nor on a `@queue` class or a version graph's
   member. For one counter over the whole row that the
   database bumps, `@optimistic` is enough.
+- To refuse a write over a row someone else changed since the client read
+  it, mark the table `@optimistic`, list `_version: Generic.Int64` in the
+  API's `@source` view of it (no `@virtual`; the class declares no such
+  field), and send the version the client read with the write: `{ ifMatch:
+  row._version }` in the TypeScript SDK, `If-Match` on the wire. The
+  TypeScript server's update and delete table operations answer 409 for a
+  stale version (#1054). Don't add an `updatedAt` comparison of your own,
+  and don't put `_version` in a create's or an update's body (docs:
+  `reference/versioned-tables/#the-version-a-client-sends-back`).
 - To serve a table's behavior operations from an API, write a class with
   no members that names the table, imported from the API's database (its
   authDb or its one DB dependency), and guard it as a method:

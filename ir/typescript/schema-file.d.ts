@@ -1194,7 +1194,9 @@ export interface SubscribableConfig {
   mcpEvent?: SubscribableMCPEventConfig;
   minIntervalMs?: number;
   mode?: 'snapshot' | 'delta';
+  rerunIntervalSeconds?: number;
   retentionWindowSeconds?: number;
+  watchKeys?: SubscribableWatchKey[];
   watches?: string[];
 }
 
@@ -1202,6 +1204,17 @@ export interface SubscribableMCPEventConfig {
   description?: string;
   modes?: string[];
   name: string;
+}
+
+export interface SubscribableWatchKey {
+  by?: SubscribableWatchKeyMember[];
+  key?: string;
+  table: string;
+}
+
+export interface SubscribableWatchKeyMember {
+  member: string;
+  param: string;
 }
 
 export interface TableOperation {
