@@ -53,10 +53,13 @@ export {
   DEFAULT_TOUCH_INTERVAL_SECONDS,
   HOST_COOKIE_NAME,
   IdentityConfigError,
+  MAX_RATE_LIMIT_PER_MINUTE,
   PLAIN_COOKIE_NAME,
   SECURE_COOKIE_NAME,
+  identityRateLimit,
   parseIdentityConfig,
   parseIdentityConfigJSON,
+  relaxesRateLimits,
 } from './config.js';
 export type { Argon2Params, IdentityConfig, IdentityConfigInput, SameSite } from './config.js';
 export { KEY_BYTES, PASSWORD_SCALAR, SALT_BYTES, hashPassword, hashPasswordWithSalt, isPassword, passwordProblem, verifyPassword } from './password.js';
@@ -102,6 +105,8 @@ export type { IdentityRoute } from './permissions.js';
 export { DESCRIPTOR_VERSION, IdentityDescriptorError, parseIdentityDescriptor } from './descriptor.js';
 export { quoteIdentifier } from '../sql-text.js';
 export type { IdentityDescriptor } from './descriptor.js';
+export { compileLoginRules } from './loginrules.js';
+export type { LoginRuleCheck, LoginRules } from './loginrules.js';
 export { IdentityStoreError, isStoreError } from './store.js';
 export type {
   ApiKeyRecord,

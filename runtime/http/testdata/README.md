@@ -8,7 +8,7 @@ behave alike.
 | `serviceauth_parity.json` | The service step's vectors (D37), and in `signing` the signed-token source's, over a private JWK and an Ed25519 key's PKCS#8 and SubjectPublicKeyInfo PEMs (D63). Its `comment` states the harness; `runtime/http/go/README.md` describes it. |
 | `cors_parity.json` | The decisions of a site's CORS (D55, amended): Go's `cors.Policy.Decide`, TypeScript's `corsDecision` and Rust's `cors::Policy::decide`. Its `comment` states the harness; `runtime/http/go/cors` writes it with `-update`. |
 | `stackconfig_parity.json` | The vectors of the readers of a stack's derived fields (D51, D57): `LoadDatabase`, `LoadService`, `LoadBucket`, `LoadMemoryStore` (D75), `LoadCallers` and `LoadCORS` and their TypeScript and Rust twins. Its `comment` states the harness; `runtime/http/go/stackconfig` writes it with `-update`. |
-| `memorystore_parity.json` | The memory store's vectors (D75): `names`, a declaration's name built from its parts' wire strings and refused when a segment breaks the rule, with the store's or a member's prefix; and `rateLimit`, the shared rate limit's sliding window (`windows`) and its counters' names (`keys`). Its `comment` states the harness; `ir` writes it with `go test -run TestWriteMemoryStoreParityVectors -update`. |
+| `memorystore_parity.json` | The memory store's vectors (D75): `names`, a declaration's name built from its parts' wire strings and refused when a segment breaks the rule, with the store's or a member's prefix; `rateLimit`, the shared rate limit's sliding window (`windows`) and its counters' names (`keys`); and `sets`, a set key's adds, removes and reads at given clock times, with the members each read answers (#1036), which each runtime's in-process store runs, and its Redis store against Valkey. Its `comment` states the harness; `ir` writes it with `go test -run TestWriteMemoryStoreParityVectors -update`. |
 | `page_parity.json` | The page of a `@paginated` operation (D60): the reader of `cursor`, `limit` and a sort (Go's `paging.Parse`, TypeScript's `readPage`, Rust's `PageSpec::query` then `PageSpec::unbind`), cursors encoded and read back, cursors refused, and pages built from rows; and a sorted operation's cursor (D60, amended) bound to its sort and back (`bindings`), refused under another sort or as no envelope (`refusedBindings`), and past 1024 characters once bound (`unbindable`). Its `comment` states the harness; `runtime/http/go/paging` writes it with `-update`. |
 | `filter_parity.json` | The filters of a `FilterBy` list (D106): the reader of the bracket form, `filter[field]=value` and `filter[field][op]=value` (Go's `filterparse.Parse`, TypeScript's `readFilters`, Rust's `FilterSpec::query`), the filters it answers in the spec's field order and the operators', and the 400 it refuses a request with (`reads`); and filters written as the bracket form's pairs, which each SDK's writer sends (`queries`). Its `comment` states the harness; `runtime/http/go/filterparse` writes it with `-update`. |
 | `search_parity.json` | The answers of the search helpers (D62): Go's `search.Terms`, `LikePattern`, `Fold` and `Matches`, TypeScript's `searchTerms`, `likePattern`, `foldText` and `searchMatches`, and Rust's `search::terms`, `like_pattern`, `fold` and `matches`. Its `comment` states the harness; `runtime/http/go/search` writes it with `-update`. |
@@ -62,7 +62,8 @@ Otherwise `want` is the config the runtime runs with, every member present:
   "cookie": {"name": "__Host-session", "domain": "", "secure": true, "sameSite": "Lax"},
   "trustedOrigins": [],
   "password": {"argon2": {"memoryKiB": 19456, "iterations": 2, "parallelism": 1}},
-  "oauth": {"publicBaseUrl": ""}
+  "oauth": {"publicBaseUrl": ""},
+  "rateLimits": {"enabled": true, "perMinute": 0}
 }
 ```
 
@@ -94,6 +95,9 @@ The rules the cases pin:
   no user, path (a trailing `/` is a path), query or fragment.
 - `password.argon2`: `iterations` at least 1, `parallelism` 1 to 255,
   `memoryKiB` at least 8 times `parallelism` and at most 4194304 (4 GiB).
+- `rateLimits` (#1039): `enabled` is a boolean, `perMinute` an integer
+  from 0 to 1000000, and `enabled` false with `perMinute` above 0 is
+  refused, since one turns off what the other raises.
 
 ### passwordRule
 
@@ -284,6 +288,34 @@ A `serviceOnly` route is left out.
 a store writes for a user whose login is `login`, the login trimmed of
 white space and in lower case, or none when `address` is null: a login
 with no `@` has no identity.
+
+### rateLimits
+
+`{name, config, limit, want, relaxed}` (#1039). `config` is an identity
+config and `limit` a session route's own requests a minute, 0 for a route
+with none. `want` is the requests a minute the route allows a client
+under the config, 0 for no limit: 0 when `rateLimits.enabled` is false,
+the higher of `limit` and `rateLimits.perMinute` otherwise, and 0 for a
+route with no limit whatever the config says. `relaxed` is whether the
+config raises the limits or turns them off, which is what a stack's
+resolution refuses off the `local` platform and what the Go and Rust
+services refuse to start with.
+
+### loginRules
+
+`{name, rules, login, want}` (#1035). `rules` is a descriptor's
+`user.loginRules`, or null for none, and `login` the scalar's parse of a
+login a store is about to write. `want` null means the runtime refuses
+the rules themselves: a pattern without its `patternJavaScript` or the
+other way round, a minimum above the maximum, a pattern that does not
+compile. Otherwise `want.refusal` is why the rules refuse the login, the
+first of `minLength`, `maxLength` and `pattern` it breaks, or null when
+they take it. A length counts code points, and a pattern matches anywhere
+unless it anchors itself. The Go and Rust runtimes compile `pattern` and
+the TypeScript runtime `patternJavaScript`, which each case writes out as
+the build writes it: identitydesc's
+`TestLoginRulesVectorsHoldTheBuildsJavaScript` holds them to the build's
+translator.
 
 ## The identity runtimes beyond the vectors
 

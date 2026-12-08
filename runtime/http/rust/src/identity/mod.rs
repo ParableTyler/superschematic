@@ -58,6 +58,7 @@ mod descriptor;
 mod errors;
 mod handlers;
 mod json;
+mod login_rules;
 mod oauth;
 mod oauth_axum;
 mod oauth_protocol;
@@ -86,14 +87,16 @@ pub use config::{
     DEFAULT_API_KEY_MAX_TTL_SECONDS, DEFAULT_SAME_SITE, DEFAULT_SESSION_TTL_SECONDS,
     DEFAULT_TOUCH_INTERVAL_SECONDS, HOST_COOKIE_NAME, PLAIN_COOKIE_NAME, SECURE_COOKIE_NAME,
 };
+pub use config::{RateLimitsConfig, MAX_RATE_LIMIT_PER_MINUTE};
 pub use cross_origin::{check_cross_origin, request_host, CrossOriginRefusal};
 pub use descriptor::{
     ApiKeyColumns, ChannelIdentityColumns, CredentialColumns, Descriptor, DescriptorApiKey,
     DescriptorChannelIdentity, DescriptorCredential, DescriptorOAuth, DescriptorRole,
     DescriptorRoleGrant, DescriptorRoleProposal, DescriptorSession, DescriptorTenantMembers,
-    DescriptorUser, OAuthClientColumns, OAuthCodeColumns, OAuthGrantColumns, OAuthTable,
-    OAuthTokenColumns, RoleColumns, RoleGrantColumns, RoleProposalColumns, SessionColumns,
-    TenancyDescriptor, TenantMembersColumns, UserColumns, DESCRIPTOR_VERSION,
+    DescriptorUser, JavaScriptPattern, LoginRules, OAuthClientColumns, OAuthCodeColumns,
+    OAuthGrantColumns, OAuthTable, OAuthTokenColumns, RoleColumns, RoleGrantColumns,
+    RoleProposalColumns, SessionColumns, TenancyDescriptor, TenantMembersColumns, UserColumns,
+    DESCRIPTOR_VERSION,
 };
 pub use errors::{
     CODE_CONFLICT, CODE_CROSS_ORIGIN, CODE_FORBIDDEN, CODE_INVALID_CREDENTIALS,
@@ -115,6 +118,7 @@ pub use handlers::{
     OP_REVOKE_USER_OAUTH_GRANT, OP_ROTATE_API_KEY, OP_SEND_EMAIL_CONFIRMATION,
     OP_SET_USER_PASSWORD, OP_UPDATE_ROLE,
 };
+pub use login_rules::CompiledLoginRules;
 pub use oauth::{
     ApproveOAuthRequestInput, AuthorizeOutcome, ConnectedApp, DenyOAuthRequestInput, OAuthAnswer,
     OAuthClientInfo, OAuthClientsOptions, OAuthDecision, OAuthError, OAuthOptions,

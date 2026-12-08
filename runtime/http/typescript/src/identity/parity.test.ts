@@ -4,11 +4,13 @@ import { fileURLToPath } from 'node:url';
 import {
   capabilitiesOf,
   clearCookie,
+  compileLoginRules,
   crossOriginAllowed,
   effectivePermissions,
   extractCredential,
   hashPasswordWithSalt,
   hashToken,
+  identityRateLimit,
   isPassword,
   loginAddress,
   narrowPermissions,
@@ -16,6 +18,7 @@ import {
   newToken,
   parseIdentityConfig,
   parseIdentityConfigJSON,
+  relaxesRateLimits,
   sessionCookie,
   uncovered,
   uncoveredUser,
@@ -76,6 +79,8 @@ const SECTIONS = [
   'keyPermissions',
   'capabilities',
   'loginAddresses',
+  'loginRules',
+  'rateLimits',
 ];
 
 test('the corpus has the sections this harness runs, and no other', () => {
@@ -230,6 +235,29 @@ describe('loginAddresses', () => {
   for (const c of section<Named & { login: string; address: string | null }>('loginAddresses')) {
     test(c.name, () => {
       expect(loginAddress(c.login) ?? null).toBe(c.address);
+    });
+  }
+});
+
+describe('rateLimits', () => {
+  for (const c of section<Named & { config: unknown; limit: number; want: number; relaxed: boolean }>('rateLimits')) {
+    test(c.name, () => {
+      const config = parseIdentityConfig(c.config);
+      expect({ want: identityRateLimit(config, c.limit), relaxed: relaxesRateLimits(config) }).toEqual({ want: c.want, relaxed: c.relaxed });
+    });
+  }
+});
+
+describe('loginRules', () => {
+  for (const c of section<Named & { rules: unknown; login: string; want: { refusal: string | null } | null }>('loginRules')) {
+    test(c.name, () => {
+      let got: { refusal: string | null } | null;
+      try {
+        got = { refusal: compileLoginRules(c.rules)(c.login) };
+      } catch {
+        got = null;
+      }
+      expect(got).toEqual(c.want);
     });
   }
 });
