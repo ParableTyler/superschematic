@@ -465,6 +465,7 @@ export type {
   InputUnionMemberShape,
   InputUnionShape,
   InputValueKind,
+  NamedResponseHeaders,
   OperationAuth,
   OperationDownload,
   OperationInput,
@@ -472,6 +473,7 @@ export type {
   OperationSpec,
   OperationUpload,
   RequestContext,
+  ResponseHeaders,
 } from './operation.js';
 export {
   BODY_NOT_MULTIPART,
@@ -494,6 +496,7 @@ export {
   notModified,
   parseHttpDate,
   sandboxPolicy,
+  sandboxedPolicy,
 } from './download.js';
 export type { DownloadRequest, FileDownload } from './download.js';
 export {
