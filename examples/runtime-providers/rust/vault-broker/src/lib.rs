@@ -128,6 +128,7 @@ impl CredentialProvider for Broker {
                     reference: format!("vault://{vault}/{}/password", item.id),
                     title: item.title,
                     sites: item.urls,
+                    ..CredentialListing::default()
                 });
             }
         }

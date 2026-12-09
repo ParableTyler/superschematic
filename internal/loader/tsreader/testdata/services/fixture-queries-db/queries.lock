@@ -29,6 +29,9 @@
           "type": "bigint",
           "notNull": true
         }
+      ],
+      "tables": [
+        "LineItem"
       ]
     },
     {
@@ -48,6 +51,9 @@
           "type": "character varying(80)",
           "notNull": true
         }
+      ],
+      "tables": [
+        "Account"
       ]
     },
     {
@@ -79,6 +85,9 @@
           "name": "parent_id",
           "type": "uuid"
         }
+      ],
+      "tables": [
+        "Category"
       ]
     },
     {
@@ -102,6 +111,10 @@
           "name": "earned",
           "type": "bigint"
         }
+      ],
+      "tables": [
+        "Category",
+        "LineItem"
       ]
     },
     {
@@ -127,6 +140,9 @@
           "name": "lines",
           "type": "bigint"
         }
+      ],
+      "tables": [
+        "LineItem"
       ]
     },
     {
@@ -164,6 +180,11 @@
           "name": "category_name",
           "type": "character varying(80)"
         }
+      ],
+      "tables": [
+        "Account",
+        "Category",
+        "LineItem"
       ]
     },
     {
@@ -189,6 +210,9 @@
           "name": "lines",
           "type": "bigint"
         }
+      ],
+      "tables": [
+        "LineItem"
       ]
     },
     {
@@ -218,6 +242,9 @@
           "type": "bigint",
           "notNull": true
         }
+      ],
+      "tables": [
+        "LineItem"
       ]
     },
     {
@@ -245,6 +272,9 @@
           "name": "lines",
           "type": "bigint"
         }
+      ],
+      "tables": [
+        "LineItem"
       ]
     },
     {
@@ -290,6 +320,11 @@
           "name": "category_name",
           "type": "character varying(80)"
         }
+      ],
+      "tables": [
+        "Account",
+        "Category",
+        "LineItem"
       ]
     },
     {
@@ -324,6 +359,9 @@
           "name": "days_apart",
           "type": "double precision"
         }
+      ],
+      "tables": [
+        "LineItem"
       ]
     }
   ]

@@ -62,6 +62,12 @@ async function start() {
   };
 }
 
+/** Drain the internal runner and expose any refused change or deadline. */
+function drain(dev: Dev): void {
+  const refusals = dev.runDue().flatMap(({ outcome }) => outcome.ok ? [] : [outcome.refusal]);
+  assert.deepEqual(refusals, []);
+}
+
 /** create queues a job as the operator, and resolves to its key, which the host makes. */
 async function create(operator: DevClient, data: Record<string, unknown>): Promise<string> {
   const created = await operator.call('POST', '/schemas/Job/instances', { data });
@@ -189,7 +195,7 @@ test('a worker that stops beating is missed and loses its job to another, and it
   // seconds would. worker-2 beats on.
   clock.ms += 16_000;
   await beat(worker2);
-  dev.runDue();
+  drain(dev);
   const missing = await operator.call('GET', '/schemas/Worker/instances/worker-1');
   assert.deepEqual([missing.body.status, missing.body.presenceReleased], ['missing', { Job: [crawl] }]);
   const queued = await job(operator, crawl);
@@ -268,7 +274,7 @@ test('a batch stamps a job per step, runs them in order, retries a transient fai
   // settle the batch once every step succeeded.
   let read = await batch(nightly);
   assert.deepEqual([read.status, read.rollupsValues], ['running', { steps: { done: 3 } }]);
-  dev.runDue();
+  drain(dev);
   read = await batch(nightly);
   assert.equal(read.status, 'done');
   const indexed = await job(operator, children[1]!.id);
@@ -282,7 +288,7 @@ test('a batch stamps a job per step, runs them in order, retries a transient fai
   const recorded = await fail(worker2, first!, 'invalid', 'No such source.');
   assert.equal(recorded.body.exhausted, true);
   assert.equal(await claim(worker2, 'mail'), null);
-  dev.runDue();
+  drain(dev);
   read = await batch(broken);
   assert.deepEqual([read.status, read.rollupsValues], ['failed', { steps: { failed: 1, queued: 2 } }]);
 });

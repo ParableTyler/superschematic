@@ -18,6 +18,9 @@
           "type": "text",
           "notNull": true
         }
+      ],
+      "tables": [
+        "Document"
       ]
     },
     {
@@ -42,6 +45,10 @@
           "type": "text",
           "notNull": true
         }
+      ],
+      "tables": [
+        "Document",
+        "Folder"
       ]
     },
     {
@@ -61,6 +68,9 @@
           "type": "text",
           "notNull": true
         }
+      ],
+      "tables": [
+        "Document"
       ]
     },
     {
@@ -80,6 +90,9 @@
           "type": "text",
           "notNull": true
         }
+      ],
+      "tables": [
+        "Document"
       ]
     }
   ]

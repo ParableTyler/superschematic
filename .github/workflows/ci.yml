@@ -492,6 +492,13 @@ jobs:
           # once for all of them, where a directory per test compiled them
           # again for each and outran go test's ten-minute limit per package.
           CARGO_TARGET_DIR: ${{ runner.temp }}/generated-crates-target
+          # Generated crates accumulate in this shared target during the full
+          # run. Keep their assertions and debug builds, but omit debug
+          # symbols and incremental compiler state on the disposable runner.
+          # The release binaries use their own unchanged release profiles.
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
           # The quick tier: -short skips the tests that compile and run
           # generated Go, TypeScript, Rust and Python modules.
           GO_TEST_SHORT: ${{ inputs.tier != 'full' }}
@@ -521,6 +528,8 @@ jobs:
             chmod +x "$SHIM_DIR/cargo"
             export PATH="$SHIM_DIR:$PATH"
           fi
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+          trap 'df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"; du -sh "$CARGO_TARGET_DIR" 2>/dev/null || true' EXIT
           scripts/go-test-shard.sh "$SHARD"
 
       - name: Save the Go build cache

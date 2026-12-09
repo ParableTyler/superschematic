@@ -175,7 +175,10 @@ func TestStackQueueOnACloudflareEnvironment(t *testing.T) {
 
 	cloud := newFakeCloud()
 	config := &cloudflare.HyperdriveConfig{ID: stagingHyperdrive, Name: "finances-stack-cf-staging-finances-db"}
-	config.Origin.Host, config.Origin.Port, config.Origin.Database, config.Origin.User, config.Origin.Scheme = u.Hostname(), port, database, u.User.Username(), "postgres"
+	// The direct origin may use a dedicated operator role, as for migrations.
+	// Hyperdrive must still reach the very same database.
+	workerUser := "finances_worker"
+	config.Origin.Host, config.Origin.Port, config.Origin.Database, config.Origin.User, config.Origin.Scheme = u.Hostname(), port, database, workerUser, "postgres"
 	config.Caching.Disabled = true
 	cloud.hyperdrive[stagingHyperdrive] = config
 	sh := shell{
@@ -279,7 +282,7 @@ INSERT INTO embed_line_item_queue (id, line_item_id, attempts, last_error, due_a
 	// Refused before the runner runs: the queue does not change.
 	mismatch := func(reached string) string {
 		return "cloudflare: database finances-db's Hyperdrive config " + stagingHyperdrive + " reaches " + reached + ", and HYPERDRIVE_ORIGIN_FINANCES_DB reaches " + where +
-			": stack queue would read and change the queues of one database while its Workers drain another's; point the config or the variable at the same database, as the same user"
+			": stack queue would read and change the queues of one database while its Workers drain another's; point the config or the variable at the same database"
 	}
 	at := func(host string, port int, database, user string) string {
 		return fmt.Sprintf("database %s of %s:%d as %s", database, host, port, user)
@@ -290,24 +293,20 @@ INSERT INTO embed_line_item_queue (id, line_item_id, attempts, last_error, due_a
 	}{
 		"no origin": {
 			edit: func(*cloudflare.HyperdriveConfig) { delete(sh, cloudflare.OriginEnv("finances-db")) },
-			want: "cloudflare: database finances-db is on cloudflare.hyperdrive, and stack queue runs from this machine on its origin: set HYPERDRIVE_ORIGIN_FINANCES_DB to the origin's connection string, postgres://<user>:<password>@<host>:<port>/<database>, with the host, port, database and user of its Hyperdrive config, " + stagingHyperdrive +
+			want: "cloudflare: database finances-db is on cloudflare.hyperdrive, and stack queue runs from this machine on its origin: set HYPERDRIVE_ORIGIN_FINANCES_DB to the origin's connection string, postgres://<user>:<password>@<host>:<port>/<database>, with the host, port and database of its Hyperdrive config, " + stagingHyperdrive +
 				" (in CI, the queue job reads it from the secret HYPERDRIVE_ORIGIN_FINANCES_DB_<STACK>_<ENV>)",
 		},
 		"another database": {
 			edit: func(c *cloudflare.HyperdriveConfig) { c.Origin.Database = "finances" },
-			want: mismatch(at(u.Hostname(), port, "finances", u.User.Username())),
-		},
-		"another user": {
-			edit: func(c *cloudflare.HyperdriveConfig) { c.Origin.User = "finances" },
-			want: mismatch(at(u.Hostname(), port, database, "finances")),
+			want: mismatch(at(u.Hostname(), port, "finances", workerUser)),
 		},
 		"another host": {
 			edit: func(c *cloudflare.HyperdriveConfig) { c.Origin.Host = "db.example.com" },
-			want: mismatch(at("db.example.com", port, database, u.User.Username())),
+			want: mismatch(at("db.example.com", port, database, workerUser)),
 		},
 		"another port": {
 			edit: func(c *cloudflare.HyperdriveConfig) { c.Origin.Port = port + 1 },
-			want: mismatch(at(u.Hostname(), port+1, database, u.User.Username())),
+			want: mismatch(at(u.Hostname(), port+1, database, workerUser)),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
