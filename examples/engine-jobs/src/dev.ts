@@ -80,9 +80,10 @@ export const authenticate: Authenticate = (request) => {
 /**
  * The caller the host's runner runs the queues and the deadlines as: a
  * Presence miss expires the missing worker's leases, which needs Lease's
- * overridePermission. The runner's requests ask the policy nothing.
+ * overridePermission. Background requests use the dedicated system
+ * principal, which the policy below admits for the example's three schemas.
  */
-export const devRunner: Caller = { subject: 'runner', permissions: ['jobs.override'] };
+export const devRunner: Caller = { subject: 'system', permissions: ['jobs.override'] };
 
 /** The operations that do the work, which a worker may call: Workflow's, Lease's, Budget's and Retries'. */
 const workOperations = ['acquire', 'heartbeat', 'release', 'reserve', 'recordUsage', 'settle', 'recordAttempt', 'transition', 'acknowledge'];
@@ -99,6 +100,7 @@ const workOperations = ['acquire', 'heartbeat', 'release', 'reserve', 'recordUsa
 export const devPolicy: Policy = {
   rules: [
     { action: ['define', 'publish'], require: 'schemas.{action}' },
+    { subject: 'system', namespace: 'default', action: ['read', 'write'], schema: ['Job', 'Worker', 'Batch'], allow: true },
     { action: 'write', schema: 'Job', operation: workOperations, require: 'jobs.work' },
     { action: 'write', schema: 'Worker', operation: ['beat'], require: 'workers.work' },
     { action: ['read', 'write'], schema: 'Job', require: 'jobs.{action}' },

@@ -511,6 +511,7 @@ func testSessions(t *testing.T, s *server) {
 		// lacks.
 		"AccountCreateApiKeyHandler":          true,
 		"AccountListApiKeysHandler":           true,
+		"AccountRotateApiKeyHandler":          true,
 		"AccountRevokeApiKeyHandler":          true,
 		"AccountAdminListUserApiKeysHandler":  false,
 		"AccountAdminRevokeUserApiKeyHandler": false,
@@ -519,8 +520,8 @@ func testSessions(t *testing.T, s *server) {
 			t.Errorf("capabilities[%s] = %v (listed %v), want %v", operation, got, ok, want)
 		}
 	}
-	if len(capabilities.Operations) != 27 {
-		t.Errorf("capabilities lists %d operations, want 27", len(capabilities.Operations))
+	if len(capabilities.Operations) != 28 {
+		t.Errorf("capabilities lists %d operations, want 28", len(capabilities.Operations))
 	}
 
 	greeting, err := ada.GreetingNamespace.Greet(ctx)

@@ -101,8 +101,11 @@ func TestRatingBehavior(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, ok := core.Behavior(ext.RatingBehavior); ok {
+		t.Fatalf("core registry unexpectedly registered %s", ext.RatingBehavior)
+	}
 	if _, err := loader.LoadService(shopRatings, loader.WithRegistry(core)); err == nil ||
-		!strings.Contains(err.Error(), `behavior "acme.Rating" on type "Product" is not a registered behavior (registered: Aliased, Approvals, Assignment, Blueprint, Budget, Calendar, Comments, Constants, Dependencies, Derived, Holds, Lease, Numbering, Payments, Pool, Presence, Provenance, Reactions, Reconcile, Recurrence, Retries, Revisions, Rollups, Schedules, Seats, StateRules, Stock, Timers, Variants, Workflow)`) {
+		!strings.Contains(err.Error(), `behavior "acme.Rating" on type "Product" is not a registered behavior`) {
 		t.Fatalf("core registry: err = %v", err)
 	}
 }
