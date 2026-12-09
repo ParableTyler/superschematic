@@ -2,6 +2,7 @@ import type { SqlDatabase, SqlValue } from './d1.js';
 import type { OrmOptions, OrmQueryable } from './orm.js';
 import { localDateTimeOfDate, wallDateTimeText } from './pgtext.js';
 import { HttpProblem } from './problem.js';
+import type { QueuedBehaviorMessage } from './behavior-wake.js';
 import { queueWakeKey, wakeAfterEnqueue } from './queue-wake.js';
 import { readPermissions } from './rules-permissions.js';
 import { quoteIdentifier as quote } from './sql-text.js';
@@ -295,7 +296,7 @@ export type CoreReadRequest =
   | { readonly kind: 'sharedRow'; readonly type: string; readonly useId: string; readonly table: string; readonly key: string }
   /** The live versions of the types that compose a behavior, in name order (D77's primitive 3): what an operation of the namespace runs over. The adapter answers its layout's types that compose it, since a table's API authorizes. */
   | { readonly kind: 'composing'; readonly behavior: string }
-  /** The permissions each subject holds now (D200): what an Approvals requirement with recheckPermission reads of its signers. The adapter answers it from the layout's identity tables, and leaves out a subject it cannot answer for, which the core holds to none. */
+  /** The permissions each subject holds now (D200): what an Approvals requirement with recheckPermission reads of its signers. The adapter answers it from the host's permissions lookup (#1097), else from the layout's identity tables, and leaves out a subject it cannot answer for, which the core holds to none. */
   | { readonly kind: 'permissions'; readonly subjects: readonly string[]; readonly agents?: readonly string[] };
 
 /** One sub-table of a use, as a read across a table names it (D104): the use's id and the sub-table's declared name (superschematic_rules::TableRef). */
@@ -836,6 +837,32 @@ export interface RulesPermissions {
   readonly roleName?: string;
 }
 
+/** What a PermissionsLookup is asked: the subjects, and the Agents, whose permissions the core reads. */
+export interface PermissionsLookupRequest {
+  readonly subjects: readonly string[];
+  readonly agents: readonly string[];
+}
+
+/**
+ * Answers the permissions subjects hold now from outside the database
+ * (#1097): what a host whose identity tables are not in the application's
+ * schema gives the core's permissions read (D200), which an Approvals
+ * requirement with recheckPermission makes of the subjects who signed
+ * earlier. It resolves to each subject's, and each Agent's, permissions by
+ * its id.
+ *
+ * It is asked when the core asks, each time, so a permission revoked since
+ * a request began is no longer held: the adapter answers nothing from what
+ * a request's caller held when it began. A host that means a recheck to
+ * read such a snapshot answers from it here, and says so by doing it.
+ *
+ * It fails closed. A subject it leaves out, or names with what is no list,
+ * holds none; so does every subject when it throws or resolves to what is
+ * no object. Named, it answers in place of the layout's identity tables,
+ * whose rows are never added to what it says.
+ */
+export type PermissionsLookup = (request: PermissionsLookupRequest) => Promise<Readonly<Record<string, readonly string[]>>> | Readonly<Record<string, readonly string[]>>;
+
 // ---- The store ----
 
 /** The SQL a store's statements are written in. */
@@ -1060,6 +1087,23 @@ export interface RulesHost {
    * adapter run directly.
    */
   readonly reaches?: (type: string, key: string) => Promise<boolean>;
+  /**
+   * Answers the core's permissions read from outside the database (#1097),
+   * in place of the layout's identity tables: OrmOptions.permissionsLookup
+   * of the generated repositories. Absent, the layout's identity tables
+   * answer, and a layout that names none holds every subject to none.
+   */
+  readonly permissionsLookup?: PermissionsLookup;
+  /**
+   * Told the messages of the behaviors' queues a command's unit left, once
+   * the unit has applied and before the caller's transaction commits
+   * (#1095): each deadline it armed, each event it emitted, and each row
+   * it wrote of a table that keeps a change queue (queuedMessages). The
+   * generated repositories collect them for OrmOptions.onBehaviorWake,
+   * which reports them once the transaction has committed. Absent, nothing
+   * is told.
+   */
+  readonly onQueued?: (messages: readonly QueuedBehaviorMessage[]) => void;
 }
 
 /** What an applied command came to. */
@@ -1326,12 +1370,47 @@ async function perform(host: RulesHost, type: string, command: CoreCommand, opti
           await host.onReceipt(rec);
         }
       }
+      if (host.onQueued) {
+        const queued = queuedMessages(host.layout, changes);
+        if (queued.length > 0) host.onQueued(queued);
+      }
       wakeQueues(host, changes);
       return { ran: true, result: { changes, result: changes.result ?? null, key: keyOfCommand(run), attempts: attempt } };
     }
     if (queue !== undefined && spending.claim !== undefined && !(await claimHeld(host, queue, spending.claim))) return { ran: false, why: 'claim lost' };
   }
   throw new RulesRefusal(busyRefusal(type, run, MAX_ATTEMPTS));
+}
+
+/**
+ * The messages of the behaviors' queues a command's unit left (#1095), read
+ * from the change set its statements were written from: each deadline it
+ * armed, on its table's deadline queue, due at the time its message's
+ * due_at holds (deadlineStatements); each event, on its table's event
+ * queue, due when written (eventStatement); and each row it wrote, on its
+ * table's change queue, whose trigger writes the message, due when
+ * written. A row found gone is no write, and a deadline cleared arms
+ * nothing. A table that keeps no such queue leaves none. The change
+ * trigger writes no message for an update of no column it hears, so a
+ * change may be named here that left none: a wake that finds nothing.
+ */
+export function queuedMessages(layout: RulesLayout, changes: CoreChangeSet): QueuedBehaviorMessage[] {
+  const out: QueuedBehaviorMessage[] = [];
+  for (const change of changes.deadlines ?? []) {
+    if (change.kind !== 'arm') continue;
+    const queue = layout.types[change.row.type]?.deadlines;
+    if (queue !== undefined) out.push({ queue: queue.table, name: queue.queue, kind: 'deadlines', dueAt: change.at });
+  }
+  for (const event of changes.events ?? []) {
+    const queue = layout.types[event.row.type]?.events;
+    if (queue !== undefined) out.push({ queue: queue.table, name: queue.queue, kind: 'events' });
+  }
+  for (const row of changes.rows ?? []) {
+    if (row.kind === 'gone') continue;
+    const queue = layout.types[row.type]?.changes;
+    if (queue !== undefined) out.push({ queue: queue.table, name: queue.queue, kind: 'changes' });
+  }
+  return out;
 }
 
 /**
@@ -2190,9 +2269,9 @@ async function answerOf(host: RulesHost, request: CoreReadRequest, ownType?: str
         },
       };
     case 'permissions':
-      // The permissions each subject holds now (D200), from the layout's
-      // identity tables.
-      return { answer: { permissions: await readPermissions(host.store, host.layout.permissions, request.subjects, request.agents ?? []) } };
+      // The permissions each subject holds now (D200): the host's lookup's
+      // answer (#1097), asked now, else the layout's identity tables'.
+      return { answer: { permissions: await readPermissions(host.store, host.layout.permissions, request.subjects, request.agents ?? [], host.permissionsLookup) } };
     default:
       throw internal(`the adapter answers no read of this kind: ${JSON.stringify(request)}`);
   }

@@ -204,6 +204,38 @@ type SQLOutputConfig struct {
 	// conformance sink is installed. The repositories are the DB
 	// service's, which has no outputs.api, so the switch is its own.
 	ConformanceTrace bool `json:"conformanceTrace,omitempty"`
+
+	// BehaviorWake places the database's behavior wake table (#1095). Nil
+	// writes no wake table and no wake trigger.
+	BehaviorWake *SQLBehaviorWakeConfig `json:"behaviorWake,omitempty"`
+
+	// RowRuleViews are the Postgres security_barrier views that hold a
+	// table's rows to a row rule for a reader of the database's SQL
+	// (#1097), by the table's type. Nil writes none.
+	RowRuleViews map[string]SQLRowRuleViewConfig `json:"rowRuleViews,omitempty"`
+}
+
+// SQLBehaviorWakeConfig is outputs.sql.behaviorWake (#1095): where the
+// wake table of the database a DB service's tables live in is kept.
+type SQLBehaviorWakeConfig struct {
+	// Schema is the coordination schema that holds the wake table,
+	// "<schema>"."behavior_wake", which every schema of the database
+	// shares. It is a lowercase Postgres schema name, at most 63 bytes,
+	// that neither starts with pg_ nor is information_schema.
+	Schema string `json:"schema"`
+}
+
+// SQLRowRuleViewConfig is one entry of outputs.sql.rowRuleViews (#1097):
+// the row rule a table's view holds its rows to, written as an operation's
+// @tableOperation writes one (D108).
+type SQLRowRuleViewConfig struct {
+	// By are the members of the row that name who may reach it: a member
+	// that holds a subject, a list of ids, a path through the table's
+	// relations, or seat:<name>, a seat of its Seats behavior.
+	By []string `json:"by"`
+	// OverridePermission is the permission whose holder By does not hold
+	// back; empty holds every caller to By.
+	OverridePermission string `json:"overridePermission,omitempty"`
 }
 
 // SQLSearchConfig is outputs.sql.search (#740).
@@ -334,6 +366,28 @@ func (o *Outputs) SQLConformanceTrace() bool {
 // APIStandalone is outputs.api.standalone on an enabled API output (#1098).
 func (o *Outputs) APIStandalone() bool {
 	return o != nil && o.API != nil && o.API.Enabled && o.API.Standalone
+}
+
+// SQLBehaviorWakeSchema is outputs.sql.behaviorWake.schema, or "" for a
+// service with no wake table (#1095).
+func (o *Outputs) SQLBehaviorWakeSchema() string {
+	if o == nil || o.SQL == nil || o.SQL.BehaviorWake == nil {
+		return ""
+	}
+	return o.SQL.BehaviorWake.Schema
+}
+
+// SQLRowRuleViews returns a copy of outputs.sql.rowRuleViews, by table
+// type; nil when unset (#1097).
+func (o *Outputs) SQLRowRuleViews() map[string]SQLRowRuleViewConfig {
+	if o == nil || o.SQL == nil || len(o.SQL.RowRuleViews) == 0 {
+		return nil
+	}
+	out := make(map[string]SQLRowRuleViewConfig, len(o.SQL.RowRuleViews))
+	for name, view := range o.SQL.RowRuleViews {
+		out[name] = SQLRowRuleViewConfig{By: slices.Clone(view.By), OverridePermission: view.OverridePermission}
+	}
+	return out
 }
 
 // MCPInstructions is outputs.api.mcpInstructions, or "".
@@ -642,6 +696,21 @@ func ParseOutputs(raw map[string]any, reg *Registry) (*Outputs, error) {
 		// nothing would say why.
 		if p := sql.ImportPermission; p != strings.TrimSpace(p) {
 			return nil, fmt.Errorf("outputs.sql.importPermission %q must not have surrounding whitespace", p)
+		}
+		// A wake table with no schema is one nobody reads: an empty name is
+		// refused here, and the name's shape where the DDL is written
+		// (sqlgen).
+		if w := sql.BehaviorWake; w != nil && w.Schema == "" {
+			return nil, fmt.Errorf("outputs.sql.behaviorWake.schema must name the Postgres schema that holds the database's wake table")
+		}
+		for _, name := range slices.Sorted(maps.Keys(sql.RowRuleViews)) {
+			view := sql.RowRuleViews[name]
+			if len(view.By) == 0 {
+				return nil, fmt.Errorf("outputs.sql.rowRuleViews.%s.by must list the row's members that name who may reach it", name)
+			}
+			if p := view.OverridePermission; p != strings.TrimSpace(p) {
+				return nil, fmt.Errorf("outputs.sql.rowRuleViews.%s.overridePermission %q must not have surrounding whitespace", name, p)
+			}
 		}
 	}
 

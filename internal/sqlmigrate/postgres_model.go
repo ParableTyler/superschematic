@@ -280,6 +280,22 @@ func (postgresDialect) model(schema *ir.Schema, opts sqlgen.Options) (*Model, er
 		m.Triggers = append(m.Triggers, trigger)
 	}
 
+	// The behavior wake table's half of the schema (#1095): the statement
+	// that creates the settle function, which creates the database's wake
+	// table when it is missing, the trigger function, and each queue
+	// table's trigger. A plan creates, replaces and drops them as it does
+	// any function and trigger; the table is the database's, and no plan
+	// drops it.
+	if w := out.BehaviorWake; w != nil {
+		m.Functions = append(m.Functions,
+			&Function{Name: sqlgen.BehaviorWakeSettleFunction, Arguments: sqlgen.BehaviorWakeSettleArguments, Definition: w.EnsureSQL()},
+			&Function{Name: sqlgen.BehaviorWakeArmFunction, Definition: w.ArmFunctionSQL()},
+		)
+		for _, q := range w.Queues {
+			m.Triggers = append(m.Triggers, &Trigger{Name: q.TriggerName, Table: q.Table, Definition: q.TriggerSQL(), Origin: q.Row})
+		}
+	}
+
 	schemas := map[string]bool{}
 	for _, view := range out.Projections {
 		// A view without a pool is created beside the tables (D90), in a
@@ -293,6 +309,16 @@ func (postgresDialect) model(schema *ir.Schema, opts sqlgen.Options) (*Model, er
 		m.Schemas = append(m.Schemas, name)
 	}
 	sort.Strings(m.Schemas)
+
+	// A table's row-rule view (#1097) and the functions the views call: a
+	// plan creates a view after the functions, replaces one whose rule or
+	// columns change, and drops one before them, as it does a projection's.
+	for _, f := range out.RowRuleFunctions {
+		m.Functions = append(m.Functions, &Function{Name: f.Name, Arguments: sqlgen.RowRuleFunctionArguments, Definition: f.FunctionSQL()})
+	}
+	for _, view := range out.RowRuleViews {
+		m.Views = append(m.Views, modelRowRuleView(view))
+	}
 
 	graphs, err := modelGraphs(schema, m)
 	if err != nil {
@@ -640,6 +666,24 @@ func modelView(view sqlgen.ProjectionView) *View {
 		Owner:        view.ViewOwner,
 		Definition:   sqlgen.ProjectionViewStatements(view),
 		Origin:       view.TypeName,
+	}
+	for _, col := range view.Columns {
+		v.Columns = append(v.Columns, &ViewColumn{Name: col.Name, Type: col.Type, Nullable: col.Nullable})
+	}
+	for _, read := range view.Reads {
+		v.Reads = append(v.Reads, &ColumnRef{Table: read.Table, Column: read.Column})
+	}
+	return v
+}
+
+// modelRowRuleView is a table's row-rule view (#1097): a view beside the
+// tables, of the table's own columns.
+func modelRowRuleView(view sqlgen.RowRuleView) *View {
+	v := &View{
+		Name:       view.Name,
+		Definition: sqlgen.RowRuleViewStatements(view),
+		Origin:     view.TypeName,
+		RowRule:    true,
 	}
 	for _, col := range view.Columns {
 		v.Columns = append(v.Columns, &ViewColumn{Name: col.Name, Type: col.Type, Nullable: col.Nullable})

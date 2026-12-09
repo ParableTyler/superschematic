@@ -2090,6 +2090,12 @@ grant covers it as it covers a route's permission (`notes` covers
 `notes.admin`), and the permission catalog lists it under the operation.
 Without it the rule holds for every caller.
 
+The rule reads the request's principal however it was established. On a
+TypeScript server whose callers a gateway resolves, the principal is the
+subject and the permission set the request was bound with, and the rule
+and its `overridePermission` hold it as they hold a signed-in user
+([A caller a gateway resolved](/superschematic/guides/auth-and-permissions/#a-caller-a-gateway-resolved)).
+
 The loader holds the rule to the table. It fails the load for a rule on a
 route that admits a request with no caller (`@publicRoute`, or no guard
 at all), for a member the table does not have, for one that holds no
@@ -2172,6 +2178,104 @@ A row rule is the generated handler's. An operation you write by hand,
 an ORM call in a worker and SQL of your own reach every row, as before.
 A table's [audience](#per-record-access) is the repositories': it holds
 every read in an operation, hand-written ones among them.
+
+### A row rule for readers of the database's SQL
+
+A SQL engine that reads the database beside the API runs no handler, so
+no row rule holds it. The DB service's `outputs.sql.rowRuleViews` gives a
+table a rule in the same words, and the build writes a Postgres view of
+the table that holds a reader to it (#1097):
+
+```ts
+// notes-db/schema.config.ts
+export default defineConfig({
+  name: "notes-db",
+  kind: SchemaKind.DB,
+  outputs: {
+    sql: {
+      rowRuleViews: {
+        Note: { by: ["owner", "sharedWith", "issue.watchers"], overridePermission: "notes.admin" }
+      }
+    }
+  }
+});
+```
+
+The key is the table's type. `by` and `overridePermission` are a
+`@tableOperation`'s, and name what it names: a member that holds a
+subject, a list of ids, a to-one relation's key, `createdBy`, a path
+through the table's relations, or `seat:<name>`. A rule lives on an
+operation, and a table's read may reach other rows than its update, so
+the view takes the rule you give it: give it the rule of the table's
+read.
+
+The view is `<table>_row_rule` (`note_row_rule`), created beside the
+tables `WITH (security_barrier = true)`, so a function in a reader's
+query sees no row the rule excludes. It names its table with no schema,
+so it is a view of the schema the DDL is applied in. It publishes the
+table's columns in the table's order, but a `Secret` field's, an
+`Encrypted<T>` field's and its blind index's. Grant a reader `SELECT` on
+the view and nothing on the table.
+
+The view reads who is asking from the session's settings, each through
+`NULLIF(current_setting('<name>', true), '')`:
+
+| Setting | Holds | Read by |
+| --- | --- | --- |
+| `app.subject` | the caller's subject as the API's principal holds it: a user's id in either form of a UUID, hyphenated or base62, or any other text. For an agent run, the user it acts for | every view |
+| `app.permissions` | the permissions the caller holds, a JSON array of strings: `["notes.read","notes.admin"]`, and `[]` for none. JSON has no separator a permission's text could be mistaken for | a view whose rule names an `overridePermission` |
+| `app.tenant_id` | the tenant, as the tables' row-level security reads it ([Multi-tenancy](/superschematic/guides/multi-tenancy/)) | a view of a `@tenantScoped` table, or whose path steps through one |
+
+Set them for one transaction, `SELECT set_config('app.subject', $1,
+true)`, so a pooled connection carries none to its next user.
+
+The view fails closed. Its `WHERE` opens with a guard on every setting it
+reads: with one of them unset or empty it serves no row, the caller's own
+among them. Below the guard it is the TypeScript handler's filter, written
+over the repositories' own conditions:
+
+| A member | Reaches the rows |
+| --- | --- |
+| a field that holds a UUID, a relation's key, `createdBy` | whose column is the subject, read as a UUID from either form. A subject that is no UUID matches none |
+| text | whose column is the subject's text, as it is |
+| a list of ids | whose list holds the subject, read as a UUID |
+| a path | reached through each step's relation, a subquery a step, over the live rows of each table |
+| `seat:<name>` | with an occupant row of the seat that holds the subject, or whose `fromField` holds it |
+| `overridePermission` | all of them, for a caller one of whose permissions covers it: the permission itself, or a prefix of it that ends before a dot (`notes` covers `notes.admin`) |
+
+The members are ORed. One the subject cannot be compared with is null,
+which admits no row and hides no row another member admits. A
+`@tenantScoped` table's rows, and those of each `@tenantScoped` table a
+path steps through, are the tenant's alone, and a soft-deleted row is
+left out, as a read leaves it out.
+
+The view honors no bypass. `app.tenant_bypass`, which the tables'
+row-level security policy reads, widens nothing: the view's own tenant
+condition holds whatever the policy admits. Permissions that are no JSON
+and a tenant that is no UUID raise, which serves no row; permissions that
+are JSON and no array hold none.
+
+A rule the view cannot hold a reader to as the handler does is refused
+when the DDL is built, never approximated:
+
+| Refused | Why |
+| --- | --- |
+| a table with an `@audience`, or a path through one | its rows are held to the caller's kind, teams and grants, which no setting says |
+| a table of a version graph's released rows | a read holds them to their root |
+| a member the loader would refuse in a `by` | a member the table lacks or that holds no subject, a step that is no relation, a seat the table's Seats does not declare |
+| a view whose name a table or a projection has | rename one of them |
+
+The settings describe a user of the API. A grant's holder, whose reads
+the repositories hold to its grants, is not what they say: give such a
+reader a projection, or no view.
+
+A [migration plan](/superschematic/reference/migrations/) creates the
+view, with the functions it calls (`row_rule_subject_uuid`,
+`row_rule_seat_subject`), in its expand phase with no hazard, replaces it
+when its rule or its table's columns change, and drops it when the option
+goes. A column the view gains breaks no reader; one it loses, or whose
+type changes, and a dropped view are `api-breaking`. Replacing a view
+drops the grants on it. SQLite gets no view.
 
 ### Docs and tools
 
@@ -3538,6 +3642,150 @@ D151). An environment that runs the database and no worker for a table's
 queues is refused. A Rust one builds in a
 checkout that sets `[paths] rules_adapter_rust` and `rules_behaviors_rust`,
 as a Rust server with behavior operations does.
+
+### One worker for many schemas: the wake table
+
+A database may hold many schemas, one application each, drained by one
+worker of your own instead of a worker per schema. Reading every schema's
+behavior queues to learn which is due costs a query a queue. The DB
+service's `outputs.sql.behaviorWake` gives the database one table that
+says it (#1095):
+
+```ts
+outputs: { sql: { behaviorWake: { schema: "coordination" } } }
+```
+
+`schema` is the coordination schema, a lowercase Postgres schema name of
+at most 63 bytes that neither starts with `pg_` nor is
+`information_schema`. The table is `"<schema>"."behavior_wake"`, one row a
+queue:
+
+| Column | Holds |
+| --- | --- |
+| `schema_name` | the schema of the queue's table |
+| `queue_name` | the queue's table: `ticket_deadline_queue`, `ticket_change_queue` |
+| `next_due_at` | the earliest time a message of the queue may be due; `infinity` for a queue a settle found idle |
+| `updated_at` | when the row was last written |
+
+Its key is `(schema_name, queue_name)`. The worker reads the queues that
+are due in one statement, `SELECT schema_name, queue_name FROM
+coordination.behavior_wake WHERE next_due_at <= now()`.
+
+Each behavior queue's table of the service, a table's deadlines', its
+changes' and its events', gets a trigger. A message written ready, or made
+ready again, lowers its queue's row to its `due_at` in the writer's own
+transaction: the row commits with the message, and a rollback leaves
+neither. A change is due when it is written. The row is the schema of
+the queue's own table, whatever the writer's `search_path`.
+
+The trigger is deferred to the commit. A writer takes no lock on the
+table while its transaction runs, however long, and holds one only while
+it commits. A row that is already as early is left as it is, under a
+lock writers share. A row that is later is lowered under a lock of the
+schema, so two writers of two queues take their rows in one order and do
+not deadlock, and the later of two writers of one row waits for the
+first's commit and compares again, so the earlier time is never lost. A
+transaction that sets its constraints immediate (`SET CONSTRAINTS ALL
+IMMEDIATE`) fires the trigger at each write instead, and holds its lock
+until it commits. A writer in a `REPEATABLE READ` or `SERIALIZABLE` transaction that commits
+after another moved its queue's row gets a serialization failure at its
+commit, as it would from any row it wrote, and retries.
+
+Nothing but the worker moves a row later. Once it has drained a queue it
+calls `behavior_wake_settle('<queue>')`, a function of the queue's own
+schema, in a `READ COMMITTED` transaction:
+
+```sql
+SELECT "app_one".behavior_wake_settle('ticket_deadline_queue');
+```
+
+It locks the row, reads the earliest time a message is due again, a
+ready one's `due_at` or a claimed one's `claim_expires_at`, and writes it,
+or `infinity` for a queue with neither. It answers the new time. It never
+waits for a writer: a row a committing writer holds it leaves, and
+answers null. A row is so never later than a message's due time. A row
+that is too early costs a read that finds nothing; no wake is lost. A
+settle of a `@tenantScoped` queue reads every tenant's messages, so it
+needs `app.tenant_bypass` set to `on`, and is refused without it.
+
+The table is the database's, not the service's. The statement that
+creates the settle function creates the schema and the table when they
+are missing, and no plan and no `drop.sql` drops them. A migration plan
+creates the two functions and the triggers in its expand phase when the
+option is set, and drops them when it goes; `drop.sql` also deletes its
+schema's rows. Rows of a schema dropped any other way stay until you
+delete them.
+
+| Role | Needs |
+| --- | --- |
+| the role that commits a behavior write | `USAGE` on the coordination schema; `SELECT`, `INSERT` and `UPDATE` on the table. The trigger runs with its rights, for a change's message too |
+| the worker | `USAGE` on the coordination schema and on each application's; `SELECT` and `UPDATE` on the table; what it needs to drain the queues |
+| the role that migrates | `CREATE` on the database when it creates the schema and the table, and `USAGE` on the schema when they are there already. Where more than one role migrates, create them ahead, with the statements `create.sql` holds, and grant each role: the statement creates neither when it finds them |
+
+The generated `@behaviorWorker` does not read the table: it runs its own
+table's queues as before. SQLite has no wake table, since a file holds
+one application.
+
+#### A hint after the commit
+
+The table is what a worker can rely on. It is also only as fresh as the
+worker's last read of it. For a wake that arrives at once, the TypeScript
+repositories take a hook, `onBehaviorWake`, which they call after a
+transaction has committed with the behavior queues it wrote messages to:
+
+```ts
+const orm = createOrm(pool, {
+  schema: "app_one",
+  onBehaviorWake: wakes => bus.publish("behavior-wake", wakes),
+});
+```
+
+| Member | Holds |
+| --- | --- |
+| `schema` | the schema the ORM is bound to (`createOrm(pool, { schema })`), the wake table's `schema_name`; absent for an ORM bound to none, which does not know its schema and guesses none |
+| `queue` | the queue's table, the wake table's `queue_name`: `ticket_deadline_queue` |
+| `name` | the queue's `@queue` class: `TicketDeadline` |
+| `kind` | `deadlines`, `changes` or `events` |
+| `dueAt` | the earliest time a deadline the transaction armed is due, in epoch milliseconds, which is the `due_at` of its message and so the time the trigger lowers the row to. Absent for a queue of changes or events, whose messages are due when they are written |
+
+The two divide the work. The hook is the fast hint and the table is the
+crash-safe fallback:
+
+| | The wake table | `onBehaviorWake` |
+| --- | --- | --- |
+| Written | in the writer's transaction, by a trigger | after `COMMIT`, by the process that wrote |
+| A rollback | leaves no row | calls nothing |
+| A process that dies after `COMMIT` | the row is there | nothing was sent |
+| A raw SQL write, a bulk write, a worker's release of a message | the trigger hears it | not reported |
+| Reaches the worker | when it next reads the table | at once, where the host's bus does |
+
+The rules the hook keeps:
+
+- It is called once for a transaction, after `COMMIT` has succeeded and
+  the connection is back in the pool, with one entry a queue, in the order
+  of the queues' tables. A transaction that wrote no such message calls
+  nothing.
+- A transaction that rolls back, or whose `COMMIT` fails, calls nothing.
+  What a savepoint wrote goes with the savepoint when it is rolled back,
+  and stays with the transaction when it is released.
+- A transaction you open yourself (`orm.transaction`) reports at its own
+  commit, never when a write inside it ends. That holds for a request bound
+  to such a transaction
+  ([A schema and a caller for each request](/superschematic/install/typescript/#a-schema-and-a-caller-for-each-request)).
+  A host that commits the work as part of something larger calls
+  `takeBehaviorWakes(tx)` before its commit: it returns what the
+  transaction has collected and leaves the hook nothing of it, to send or
+  to drop.
+- The repositories await what the hook returns before the write's own
+  promise resolves. Return without awaiting to keep a slow bus out of the
+  request.
+- A hook that throws or rejects is logged as a JSON line and the write
+  stands. It has committed.
+
+A change is named for each row a behavior's command writes. The change
+trigger writes no message for an update of no column a behavior hears, so
+a hint may name a queue that got none: a wake that finds nothing. On
+SQLite and D1 the hook is called the same way, with no `schema`.
 
 ### Its operations
 
