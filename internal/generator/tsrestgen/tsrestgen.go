@@ -1511,6 +1511,9 @@ func Generate(schema *ir.Schema, apiOutput *apigen.APIOutput, opts Options) (*AP
 			return nil, fmt.Errorf("tsrestgen: operation %s.%s: @rateLimit key %q is an extension's, which only Go routers read; the TypeScript router counts per 'ip' or 'principal'", ep.Namespace, ep.Name, ep.RateLimitKey)
 		}
 	}
+	if err := checkEventSinksResolved(schema); err != nil {
+		return nil, err
+	}
 
 	b := newBuilder(schema, opts)
 	output := &APIOutput{
@@ -3170,6 +3173,16 @@ func WriteAPI(output *APIOutput, outputDir string) error {
 		}
 	} else if err := os.Remove(filepath.Join(outputDir, BehaviorWorkersFile)); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove stale %s: %w", BehaviorWorkersFile, err)
+	}
+	// event-sinks.ts holds what the behavior workers' event sinks resolve
+	// to (#1096), only for an API that declares one; one an earlier build
+	// wrote for sinks no longer declared is removed.
+	if output.HasEventSinks() {
+		if err := generateFile("event-sinks.tmpl", filepath.Join(outputDir, EventSinksFile), output); err != nil {
+			return fmt.Errorf("generate %s: %w", EventSinksFile, err)
+		}
+	} else if err := os.Remove(filepath.Join(outputDir, EventSinksFile)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove stale %s: %w", EventSinksFile, err)
 	}
 	// providers.ts reads the runtime providers (D159), and runtime.ts
 	// builds Deps' runtime pieces and their routes; one an earlier build

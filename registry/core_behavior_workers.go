@@ -14,8 +14,10 @@ import (
 // deadlines) through the behaviors' core. The class is no type: Apply
 // records the worker in Schema.Workers, as @worker's does, with
 // BehaviorWorker set and no queue, which the loader fills from the table's
-// database. The rules that read the API's database are the verification
-// pass's (verify.CheckBehaviorWorkers).
+// database. Its sinks option binds the events the table's behaviors emit
+// to targets the schema names (#1096, core_event_sinks.go). The rules that
+// read the API's database are the verification pass's
+// (verify.CheckBehaviorWorkers, verify.CheckEventSinks).
 func behaviorWorkerDecorator() DecoratorSpec {
 	return DecoratorSpec{
 		Name: "behaviorWorker", Packages: []string{pkgAPI}, Target: TargetType,
@@ -35,7 +37,7 @@ func behaviorWorkerDecorator() DecoratorSpec {
 }
 
 // behaviorWorkerOf reads @behaviorWorker(Type, { concurrency, grace,
-// permissions }) on td.
+// permissions, sinks }) on td.
 func behaviorWorkerOf(td *ir.TypeDef, args []any) (*ir.Worker, error) {
 	if len(td.Fields) > 0 {
 		return nil, fmt.Errorf("@behaviorWorker class %s has fields; it runs its table's behaviors, so its class holds none", td.Name)
@@ -44,7 +46,7 @@ func behaviorWorkerOf(td *ir.TypeDef, args []any) (*ir.Worker, error) {
 		return nil, fmt.Errorf("@behaviorWorker class %s extends or implements another class; a worker's class declares the worker and nothing else", td.Name)
 	}
 	if len(args) < 1 || len(args) > 2 {
-		return nil, fmt.Errorf("@behaviorWorker takes the table and an optional options object: { concurrency, grace, permissions }")
+		return nil, fmt.Errorf("@behaviorWorker takes the table and an optional options object: { concurrency, grace, permissions, sinks }")
 	}
 	table, err := DecodeClassRef(args[0])
 	if err != nil {
@@ -54,7 +56,7 @@ func behaviorWorkerOf(td *ir.TypeDef, args []any) (*ir.Worker, error) {
 	if len(args) == 2 {
 		obj, ok := args[1].(map[string]any)
 		if !ok {
-			return nil, ArgErrorf(1, "@behaviorWorker takes the table and an optional options object: { concurrency, grace, permissions }")
+			return nil, ArgErrorf(1, "@behaviorWorker takes the table and an optional options object: { concurrency, grace, permissions, sinks }")
 		}
 		for _, key := range slices.Sorted(maps.Keys(obj)) {
 			value := obj[key]
@@ -90,8 +92,14 @@ func behaviorWorkerOf(td *ir.TypeDef, args []any) (*ir.Worker, error) {
 				if len(permissions) > 0 {
 					worker.BehaviorWorker.Permissions = permissions
 				}
+			case "sinks":
+				sinks, err := eventSinksOf(value)
+				if err != nil {
+					return nil, ArgErrorf(1, "@behaviorWorker %s", err)
+				}
+				worker.BehaviorWorker.Sinks = sinks
 			default:
-				return nil, ArgErrorf(1, "@behaviorWorker has no option %q; it takes concurrency, grace and permissions", key)
+				return nil, ArgErrorf(1, "@behaviorWorker has no option %q; it takes concurrency, grace, permissions and sinks", key)
 			}
 		}
 	}
