@@ -191,7 +191,7 @@ func (o *ORMOutput) ProjectionsHaveMaterialized() bool {
 // a key, sorted by name, each column classified as a table's column of its
 // type (extractField), then held to the view sqlutil models: the same
 // columns, filters and sorts.
-func projectionRepositories(schema *ir.Schema, dependencies map[string]*ir.Schema, scalars map[string]scalarLookup, unions map[string]bool, shapes codegen.GoOptionalShapes) ([]ProjectionRepository, error) {
+func projectionRepositories(schema *ir.Schema, dependencies map[string]*ir.Schema, scalars map[string]scalarLookup, unions map[string]bool, shapes fieldShapes) ([]ProjectionRepository, error) {
 	views, err := sqlutil.ViewsOf(schema, dependencies)
 	if err != nil {
 		return nil, err

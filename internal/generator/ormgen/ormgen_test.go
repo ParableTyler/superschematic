@@ -1976,3 +1976,58 @@ func TestEnumListFilterAppliesToLocalAndImportedEnums(t *testing.T) {
 		t.Errorf("the repository names the reasons column %d times and the stages column %d times", got, own)
 	}
 }
+
+func TestJSONListNullNamingInORM(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "schema.config.json"), []byte(`{"name":"list-filters-db","kind":"DB","outputs":{"types":{"go":{"enabled":true}}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "src", "lists.schema.json"), []byte(listFiltersSchema), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := loader.LoadService(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := schema.Types["Sample"]
+	table.Versioned = true
+	table.Fields = append(table.Fields, &ir.FieldDef{Name: "metadataList", TypeRef: ir.TypeRef{Name: "Generic.JSON", IsArray: true}, JsonField: true})
+	for _, mode := range []string{naming.GoJSONListNullRefuse, naming.GoJSONListNullKeep} {
+		t.Run(mode, func(t *testing.T) {
+			names := naming.Default()
+			names.Go.JSONListNullElements = mode
+			output, err := Generate(schema, Options{SchemaName: "list-filters-db", Naming: names})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			if err := WriteORM(output, dir); err != nil {
+				t.Fatal(err)
+			}
+			code, err := os.ReadFile(filepath.Join(dir, "repository_sample.go"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := string(code)
+			strict := mode == naming.GoJSONListNullRefuse
+			for _, check := range []string{
+				`unmarshalJSONListFieldValue(rawValue, &result.MetadataList, "metadataList", 1)`,
+				`refuseNullGenericJSONElements("metadataList", input.MetadataList)`,
+				`refuseNullGenericJSONElements("metadataList", *update.MetadataList)`,
+			} {
+				if strings.Contains(source, check) != strict {
+					t.Errorf("json_list_null_elements = %s, wrong generation of %s", mode, check)
+				}
+			}
+			if !strict && !strings.Contains(source, "unmarshalJSONFieldValue(rawValue, &result.MetadataList)") {
+				t.Error("the history reader must decode the complete JSONB list")
+			}
+			if !strings.Contains(source, `refuseNullGenericJSONElements("blobs", input.Blobs)`) {
+				t.Error("native arrays must still refuse SQL NULL elements")
+			}
+		})
+	}
+}

@@ -283,7 +283,7 @@ func querySQLiteBind(f Field, class sqlutil.ColumnClass, expr string) string {
 }
 
 // queriesOf is what queries.go writes for schema's queries.
-func queriesOf(schema *ir.Schema, scalars map[string]scalarLookup, unionNames map[string]bool, dependencies map[string]*ir.Schema, shapes codegen.GoOptionalShapes) ([]Query, error) {
+func queriesOf(schema *ir.Schema, scalars map[string]scalarLookup, unionNames map[string]bool, dependencies map[string]*ir.Schema, shapes fieldShapes) ([]Query, error) {
 	models, err := sqlutil.QueriesOf(schema, dependencies)
 	if err != nil {
 		return nil, err

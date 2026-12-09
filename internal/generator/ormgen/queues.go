@@ -108,7 +108,7 @@ type SQLiteQueueField struct {
 // the queues do not hold yet: a union and a list of Generic.JSON values in
 // a native array, which the TypeScript and Rust clients leave out too.
 // Locations and durations, single or in a list, it holds (D53, amended).
-func queuesOf(schema *ir.Schema, scalars map[string]scalarLookup, unionNames, enumNames map[string]bool, sqlite bool, shapes codegen.GoOptionalShapes) ([]Queue, error) {
+func queuesOf(schema *ir.Schema, scalars map[string]scalarLookup, unionNames, enumNames map[string]bool, sqlite bool, shapes fieldShapes) ([]Queue, error) {
 	sqlTypes := sqlutil.ScalarSQLTypes(schema)
 	var queues []Queue
 	for _, td := range schema.Queues() {

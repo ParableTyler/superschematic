@@ -833,6 +833,11 @@ func (o *ORMOutput) NeedsEncryptedReflect() bool {
 	return false
 }
 
+type fieldShapes struct {
+	codegen.GoOptionalShapes
+	keepNullJSONElements bool
+}
+
 // Field represents a database column backed by a schema field.
 type Field struct {
 	Name               string // schema field name (e.g. "displayName")
@@ -945,6 +950,9 @@ type Field struct {
 	// refuses a null element before a write, and after it scans a native
 	// JSONB[] column, where pgx reads one without an error.
 	IsGenericJSONList bool
+	// keepNullJSONElements preserves positional JSON nulls in a JSONB array.
+	// A native SQL array still distinguishes a SQL NULL from a JSON value.
+	keepNullJSONElements bool
 
 	// OptionalNilCheck is true when the optional/auto-generated insert path
 	// detects a set value with `input.X != nil` (pointer, slice, or map Go
@@ -1209,7 +1217,7 @@ func (f Field) ArrayDepth() int {
 // each element through the union's wrapper, which refuses a null element
 // itself.
 func (f Field) JSONListDepth() int {
-	if !f.IsJSONField || f.IsMap || f.IsUnion {
+	if !f.IsJSONField || f.IsMap || f.IsUnion || f.keepNullJSONElements {
 		return 0
 	}
 	return f.ArrayDepth()
@@ -1313,7 +1321,7 @@ func (f Field) GenericJSONNullCheck(value string) string {
 func (r Repository) GenericJSONListFields() []Field {
 	var fields []Field
 	for _, field := range r.Fields {
-		if field.IsGenericJSONList {
+		if field.IsGenericJSONList && !field.keepNullJSONElements {
 			fields = append(fields, field)
 		}
 	}
@@ -1620,7 +1628,10 @@ func Generate(schema *ir.Schema, opts Options) (*ORMOutput, error) {
 	}
 
 	scalarMap := buildScalarLookup(schema)
-	shapes := codegen.GoOptionalShapes{KeepZero: opts.Naming.Go.KeepsOptionalZero()}
+	shapes := fieldShapes{
+		GoOptionalShapes:     codegen.GoOptionalShapes{KeepZero: opts.Naming.Go.KeepsOptionalZero()},
+		keepNullJSONElements: opts.Naming.Go.KeepsNullJSONListElements(),
+	}
 	unionNames := sqlutil.UnionNames(schema, opts.Dependencies)
 	enumNames := sqlutil.EnumNames(schema, opts.Dependencies)
 	uuidGoType, err := resolveUUIDGoType(schema, tableTypes, scalarMap)
@@ -2214,7 +2225,7 @@ func isRelationalTarget(typeName string, schema *ir.Schema) bool {
 }
 
 // extractRepository extracts repository information from an IR TypeDef.
-func extractRepository(typeDef *ir.TypeDef, schema *ir.Schema, scalars map[string]scalarLookup, unionNames, enumNames map[string]bool, uuidGoType string, shapes codegen.GoOptionalShapes) (Repository, error) {
+func extractRepository(typeDef *ir.TypeDef, schema *ir.Schema, scalars map[string]scalarLookup, unionNames, enumNames map[string]bool, uuidGoType string, shapes fieldShapes) (Repository, error) {
 	tableName := sqlutil.TableName(typeDef)
 	repo := Repository{
 		Name:            typeDef.Name + "Repository",
@@ -2502,7 +2513,7 @@ func fieldFilterKind(fieldDef *ir.FieldDef, class sqlutil.ColumnClass) sqlutil.F
 // extractField extracts column information from an IR FieldDef. It knows
 // the schema's own enums alone: extractRepository completes the field of an
 // enum the schema imports.
-func extractField(fieldDef *ir.FieldDef, schema *ir.Schema, scalars map[string]scalarLookup, unionNames map[string]bool, shapes codegen.GoOptionalShapes) Field {
+func extractField(fieldDef *ir.FieldDef, schema *ir.Schema, scalars map[string]scalarLookup, unionNames map[string]bool, shapes fieldShapes) Field {
 	irType := fieldDef.TypeRef.Name
 	isArray := fieldDef.TypeRef.IsArray
 	isRequired := fieldDef.Required
@@ -2594,6 +2605,7 @@ func extractField(fieldDef *ir.FieldDef, schema *ir.Schema, scalars map[string]s
 		IsGivenAtCreate:           fieldDef.GivenAtCreate(),
 		PreservesExplicitJSONNull: preservesExplicitJSONNull,
 		IsGenericJSONList:         class.AnyJSON && isArray && !isMap,
+		keepNullJSONElements:      shapes.keepNullJSONElements && class.AnyJSON && isArray && !isMap && class.JSON,
 	}
 	field.FilterKind = fieldFilterKind(fieldDef, class)
 	// Default<T, "now"> (D88): the database fills the column in when a
@@ -2641,7 +2653,7 @@ func extractField(fieldDef *ir.FieldDef, schema *ir.Schema, scalars map[string]s
 }
 
 // extractRelationship extracts relationship information from an IR FieldDef.
-func extractRelationship(fieldDef *ir.FieldDef, schema *ir.Schema, scalars map[string]scalarLookup, unionNames map[string]bool, shapes codegen.GoOptionalShapes) Relationship {
+func extractRelationship(fieldDef *ir.FieldDef, schema *ir.Schema, scalars map[string]scalarLookup, unionNames map[string]bool, shapes fieldShapes) Relationship {
 	targetType := fieldDef.TypeRef.Name
 	dbColumnName := sqlutil.ForeignKeyColumn(fieldDef)
 	targetTableName := sqlutil.TableNameOf(schema, targetType)
@@ -2659,7 +2671,7 @@ func extractRelationship(fieldDef *ir.FieldDef, schema *ir.Schema, scalars map[s
 	}
 }
 
-func targetPrimaryKeyIsPointer(targetType string, schema *ir.Schema, scalars map[string]scalarLookup, unionNames map[string]bool, shapes codegen.GoOptionalShapes) bool {
+func targetPrimaryKeyIsPointer(targetType string, schema *ir.Schema, scalars map[string]scalarLookup, unionNames map[string]bool, shapes fieldShapes) bool {
 	typeDef := schema.Types[targetType]
 	if typeDef == nil {
 		return false
